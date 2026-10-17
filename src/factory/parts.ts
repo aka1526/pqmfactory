@@ -399,11 +399,18 @@ export function propParts(kind: StructureKind, w: number, d: number): Part[] {
           for (let col = 0; col < 2; col++) {
             // leave some slots empty so it reads as a rack in use
             if ((i * 5 + level * 3 + col * 7) % 6 === 5) continue;
-            out.push({
-              s: [bay * 0.72, 0.44, d * 0.36],
-              p: [-w / 2 + (i + 0.5) * bay, y + 0.25, -d / 4 + (col * d) / 2],
-              c: boxes[(i + level * 2 + col * 3) % boxes.length],
-            });
+            const cz = -d / 4 + (col * d) / 2;
+            // six cartons per row, stacked two high, with a few half-filled spots
+            const boxW = (bay / 6) * 0.8;
+            for (let k = 0; k < 6; k++)
+              for (let stack = 0; stack < 2; stack++) {
+                if (stack === 1 && (i + level * 2 + col * 3 + k) % 7 === 6) continue;
+                out.push({
+                  s: [boxW, 0.28, d * 0.3],
+                  p: [-w / 2 + i * bay + ((k + 0.5) * bay) / 6, y + 0.15 + stack * 0.3, cz],
+                  c: boxes[(i + level * 2 + col * 3 + k) % boxes.length],
+                });
+              }
           }
       }
       // bin labels along the front beam
