@@ -47,7 +47,7 @@ export type FactoryLayout = {
 };
 
 /** Bumped whenever new items are added to the built-in plant, so saved layouts can receive them. */
-const DEFAULTS_VERSION = 3;
+const DEFAULTS_VERSION = 4;
 
 /** Lines 1 and 2 belong to Production Plant 1, lines 3 to 6 to Production Plant 2. */
 export const LINES = [1, 2, 3, 4, 5, 6];
@@ -168,9 +168,10 @@ export function defaultLayout(): FactoryLayout {
   // company sign wall facing the road, in front of the lower hall
   items.push({ id: "sign-main", kind: "companysign", x: 2, z: 56, rot: 0, w: 14, d: 2.4 });
 
-  // Finished-goods store: two multi-level racks, 8 bays of 6 slots each
-  items.push({ id: "fg-rack-1", kind: "shelfMulti", x: 46, z: 27, rot: 0, w: 12, d: 1.2 });
-  items.push({ id: "fg-rack-2", kind: "shelfMulti", x: 46, z: 36, rot: 0, w: 12, d: 1.2 });
+  // Finished-goods store: two deep multi-level racks (8 bays of 6 slots each) running along
+  // the room's long axis, with a wide picking aisle between them
+  items.push({ id: "fg-rack-1", kind: "shelfMulti", x: 41, z: 32, rot: 1, w: 16, d: 2.4 });
+  items.push({ id: "fg-rack-2", kind: "shelfMulti", x: 51, z: 32, rot: 1, w: 16, d: 2.4 });
 
   let no = 1;
   for (const zone of ZONES) {
@@ -222,6 +223,8 @@ function upgradeLayout(layout: FactoryLayout): FactoryLayout {
   const items = layout.items.map((it) => {
     if ((it.id === "hall-upper" || it.id === "hall-lower") && !it.name)
       return { ...it, name: byId.get(it.id)?.name };
+    // the finished-goods racks follow the built-in placement: long side along the room
+    if ((it.id === "fg-rack-1" || it.id === "fg-rack-2") && byId.has(it.id)) return { ...byId.get(it.id)! };
     if (isMachineKind(it.kind) && it.line === undefined && lineByCode.has(it.name))
       return { ...it, line: lineByCode.get(it.name) };
     return it;

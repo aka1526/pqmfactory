@@ -398,7 +398,29 @@ function Structure({ item }: { item: FactoryItem }) {
           {/* Indoor area: tinted floor with low partitions, sits on top of the hall floor */}
           <Slab s={[w, 0.06, d]} p={[0, 0.14, 0]} c={spec.color} />
           <Slab s={[w, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, -d / 2]} c={spec.roof} />
-          <Slab s={[w, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
+          {item.id === "room-store" ? (
+            <>
+              {/* the finish-goods store: front wall with a wide opening and a two-panel door */}
+              <Slab
+                s={[Math.max(0.3, (w - 3.6) / 2), spec.h, 0.15]}
+                p={[-(3.6 + Math.max(0.3, (w - 3.6) / 2)) / 2, spec.h / 2 + 0.1, d / 2]}
+                c={spec.roof}
+              />
+              <Slab
+                s={[Math.max(0.3, (w - 3.6) / 2), spec.h, 0.15]}
+                p={[(3.6 + Math.max(0.3, (w - 3.6) / 2)) / 2, spec.h / 2 + 0.1, d / 2]}
+                c={spec.roof}
+              />
+              <Slab s={[3.6, 0.3, 0.15]} p={[0, spec.h - 0.05, d / 2]} c={spec.roof} />
+              {/* double sliding door: left panel closed, right one slid half open */}
+              <Slab s={[1.7, spec.h - 0.45, 0.08]} p={[-0.85, (spec.h - 0.45) / 2 + 0.1, d / 2 - 0.12]} c="#4A5361" />
+              <Slab s={[1.7, spec.h - 0.45, 0.08]} p={[0.85, (spec.h - 0.45) / 2 + 0.1, d / 2 + 0.12]} c="#4A5361" />
+              <Slab s={[0.3, 0.06, 0.1]} p={[-1.55, 0.75, d / 2 - 0.17]} c="#F08A24" />
+              <Slab s={[0.3, 0.06, 0.1]} p={[1.55, 0.75, d / 2 + 0.17]} c="#F08A24" />
+            </>
+          ) : (
+            <Slab s={[w, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
+          )}
           <Slab s={[0.15, spec.h, d]} p={[-w / 2, spec.h / 2 + 0.1, 0]} c={spec.roof} />
           <Slab s={[0.15, spec.h, d]} p={[w / 2, spec.h / 2 + 0.1, 0]} c={spec.roof} />
         </>

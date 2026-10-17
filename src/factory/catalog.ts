@@ -302,7 +302,7 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     kind: "shelfMulti",
     label: tr("다단 랙", "Shelf-Multi-Level", "ชั้นวางหลายชั้น"),
     w: 12,
-    d: 1.2,
+    d: 2.4,
     h: 2.4,
     color: "#F08A24",
     roof: "#DCE2EE",
