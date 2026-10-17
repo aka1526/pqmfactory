@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+/* The legacy Vite build in demohtml/ is not part of the Next app; keep Tailwind from scanning it. */
+@source not "../../demohtml";
+
+@theme {
+  --font-sans: "Pretendard Variable", Pretendard, "Noto Sans Thai Variable", -apple-system, "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --color-ink: #121933;
+  --color-ink-2: #3b4461;
+  --color-muted: #7a839c;
+  --color-faint: #a3abbf;
+  --color-line: #e7eaf2;
+  --color-line-2: #f0f2f7;
+  --color-canvas: #e7ebf6;
+  --color-brand: #2f55e6;
+  --color-brand-2: #4d6fff;
+  --color-brand-soft: #eaf0ff;
+  --color-ok: #16a34a;
+  --color-ok-soft: #e3f7ea;
+  --color-warn: #d97706;
+  --color-warn-soft: #fef2dc;
+  --color-bad: #dc2626;
+  --color-bad-soft: #fde7e7;
+
+  --shadow-panel: 0 1px 2px #1219330a, 0 8px 24px #1e2d6e14;
+}
+
+/* ---- app styles (ported from the original index.css) ---- */
+html,body,#root{background:var(--color-canvas); height:100%; color:var(--color-ink); font-family:var(--font-sans); -webkit-font-smoothing:antialiased; font-feature-settings:"tnum" 1; margin:0; overflow:hidden}
+.panel{border:1px solid var(--color-line); box-shadow:var(--shadow-panel); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); background:#fffffff7; border-radius:14px}
+.num{font-variant-numeric:tabular-nums}
+.scroll-thin{scrollbar-width:thin; scrollbar-color:#d5dae6 transparent}
+.pill-label{white-space:nowrap; color:#fff; font:700 12px/1 var(--font-sans); background:#2f55e6; border-radius:999px; align-items:center; gap:6px; padding:4px 6px 4px 10px; display:inline-flex; transform:translateY(-4px); box-shadow:0 6px 16px #2f55e659}
+.pill-status{background:#fff3; border-radius:999px; padding:3px 7px; font-size:11px; font-weight:600}
+.v-chip{white-space:nowrap; border:1px solid var(--color-line); color:var(--color-ink-2); font:600 10.5px/1 var(--font-sans); background:#fffffff0; border-radius:7px; align-items:center; gap:5px; padding:3px 7px 3px 6px; display:inline-flex; box-shadow:0 3px 10px #141e3c24}
+.v-chip b{color:var(--color-ink); font-weight:700}
+.v-chip i{background:var(--color-faint); border-radius:999px; width:6px; height:6px}
+.v-chip.tone-green i{background:var(--color-ok)}
+.v-chip.tone-blue i{background:var(--color-brand)}
+.v-chip.tone-amber i{background:var(--color-warn)}
+.v-chip.tone-red i{background:var(--color-bad)}
+.v-chip.tone-amber span{color:var(--color-warn)}
+.fac-chip{cursor:pointer; pointer-events:auto; max-width:260px}
+.fac-chip:hover{border-color:var(--color-brand)}
+.fac-chip span{color:var(--color-brand); font-weight:700}
+.fac-chip em{color:var(--color-muted); text-overflow:ellipsis; font-style:normal; font-weight:500; overflow:hidden}
+@keyframes pulse-ring{0%{box-shadow:0 0 #2f55e673}
+to{box-shadow:0 0 0 9px #2f55e600}
+}
+.pulse-ring{animation:1.6s ease-out infinite pulse-ring}
+@keyframes live-dot{0%,to{opacity:1}
+50%{opacity:.35}
+}
+.live-dot{animation:1.4s ease-in-out infinite live-dot}
+@keyframes rise{0%{opacity:0; transform:translateY(6px)}
+to{opacity:1; transform:none}
+}
+.rise{animation:.22s ease-out both rise}
+@media (prefers-reduced-motion:reduce){.pulse-ring,.live-dot,.rise{animation:none}
+}
+.site-chip{border:1px solid var(--color-line); white-space:nowrap; cursor:pointer; font-family:var(--font-sans); text-align:left; background:#fffffff5; border-radius:12px; flex-direction:column; align-items:flex-start; gap:1px; padding:7px 11px 8px; display:flex; box-shadow:0 8px 22px #1e2d6e29}
+.site-chip:hover{border-color:var(--color-brand)}
+.site-chip-code{font:800 10.5px/1 var(--font-sans); color:var(--color-brand); letter-spacing:.04em}
+.site-chip-name{font:700 13px/1.25 var(--font-sans); color:var(--color-ink)}
+.site-chip-sub{font:500 11px/1.2 var(--font-sans); color:var(--color-muted)}
+.incident-tag{color:#fff; font:700 11.5px/1 var(--font-sans); white-space:nowrap; background:#e8453c; border-radius:8px; align-items:center; padding:4px 9px; display:inline-flex; box-shadow:0 6px 16px #e8453c59}
+.story-tag{color:#fff; font:700 11.5px/1 var(--font-sans); white-space:nowrap; background:#ff6b3d; border-radius:999px; align-items:center; gap:6px; padding:4px 9px; display:inline-flex; box-shadow:0 6px 16px #ff6b3d66}
+.story-tag.is-active{outline:2px solid #fff}
+.story-dot{background:#fff; border-radius:999px; width:6px; height:6px; animation:1.2s ease-in-out infinite live-dot}
+.rest-tag{color:#fff; font:700 11px/1 var(--font-sans); white-space:nowrap; background:#17734a; border-radius:8px; align-items:center; padding:3px 8px; display:inline-flex; box-shadow:0 5px 14px #17734a52}
+:root[data-theme=night]{--color-ink:#e8ecf7; --color-ink-2:#c2c9da; --color-muted:#8c95ac; --color-faint:#677089; --color-line:#2a3249; --color-line-2:#212940; --color-canvas:#0b1020; --color-brand:#5b7bff; --color-brand-2:#7d96ff; --color-brand-soft:#5b7bff2b; --color-ok:#3dd68c; --color-ok-soft:#3dd68c24; --color-warn:#f5a83a; --color-warn-soft:#f5a83a26; --color-bad:#f26b6b; --color-bad-soft:#f26b6b29; --shadow-panel:0 1px 2px #0000004d, 0 10px 28px #00000059; --lightningcss-light: ; --lightningcss-dark:initial; color-scheme:dark}
+:root[data-theme=night] .panel{background:#121828ed}
+:root[data-theme=night] .bg-white,:root[data-theme=night] .bg-\[\#FAFBFE\],:root[data-theme=night] .bg-\[\#F7F9FD\],:root[data-theme=night] .bg-\[\#F2F5FC\]{background-color:#182036}
+:root[data-theme=night] .bg-white\/95{background-color:#0e1321f2}
+:root[data-theme=night] .bg-white\/70,:root[data-theme=night] .bg-white\/60{background-color:#182036b3}
+:root[data-theme=night] .bg-\[\#EEF0FF\],:root[data-theme=night] .bg-\[\#E8F1FF\]{background-color:#5b7bff29}
+:root[data-theme=night] .bg-\[\#FFF1EB\]{background-color:#ff6b3d29}
+:root[data-theme=night] .bg-\[\#E6F6F4\],:root[data-theme=night] .bg-\[\#EEF3EC\],:root[data-theme=night] .bg-\[\#F1F5EE\]{background-color:#13a39a26}
+:root[data-theme=night] .ring-white{--tw-ring-color:#121828}
+:root[data-theme=night] .scroll-thin{scrollbar-color:#39425c transparent}
+:root[data-theme=night] .site-chip,:root[data-theme=night] .v-chip{background:#121828f0}
+:root[data-theme=night] input,:root[data-theme=night] textarea,:root[data-theme=night] select{color:var(--color-ink)}
+:root[data-theme=night] input::placeholder,:root[data-theme=night] textarea::placeholder{color:var(--color-faint)}
+:root[data-theme=night] .bg-ink{background-color:#2a3249}
+:root[data-theme=night] .hover\:bg-line-2:hover,:root[data-theme=night] .hover\:bg-line-2\/60:hover{background-color:var(--color-line-2)}
+:root[data-theme=night] .hover\:bg-white\/70:hover{background-color:#182036d9}
+:root[data-theme=night] .hover\:bg-brand-soft:hover{background-color:var(--color-brand-soft)}
+
+/* warning sign over a broken CNC machine */
+.fault-sign{display:inline-flex; align-items:center; gap:6px; white-space:nowrap; color:#fff; font:800 11.5px/1 var(--font-sans); background:#dc2626; border-radius:999px; padding:3px 9px 3px 3px; box-shadow:0 6px 16px #dc262666; animation:fault-pulse 1s ease-in-out infinite}
+.fault-sign-mark{display:grid; place-items:center; width:18px; height:18px; border-radius:999px; background:#fff; color:#dc2626; font:900 13px/1 var(--font-sans)}
+.fault-sign.is-repair{background:#d97706; box-shadow:0 6px 16px #d9770666; animation:none}
+.fault-sign.is-repair .fault-sign-mark{color:#d97706; font-size:11px}
+@keyframes fault-pulse{0%,to{transform:scale(1); box-shadow:0 0 0 0 #dc262699}50%{transform:scale(1.08); box-shadow:0 0 0 8px #dc262600}}
+@media (prefers-reduced-motion:reduce){.fault-sign{animation:none}}

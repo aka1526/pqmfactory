@@ -1,0 +1,728 @@
+import {
+  ArrowLeftIcon,
+  DownloadIcon,
+  MoonIcon,
+  MousePointer2Icon,
+  Redo2Icon,
+  RotateCcwIcon,
+  RotateCwIcon,
+  SunIcon,
+  Trash2Icon,
+  Undo2Icon,
+  UploadIcon,
+  WarehouseIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  isMachineKind,
+  isMultiStorey,
+  isSiteProp,
+  MAX_FLOORS,
+  LAND,
+  MACHINE_KINDS,
+  MACHINES,
+  BUILDING_KINDS,
+  FURNITURE_KINDS,
+  PEOPLE_KINDS,
+  resizeOf,
+  SITE_KINDS,
+  STRUCTURES,
+  TARGET_MACHINES,
+  type ItemKind,
+  type StructureKind,
+} from "@/factory/catalog";
+import {
+  countByKind,
+  currentLayout,
+  floorsOf,
+  footprint,
+  parseLayout,
+  staffing,
+  useFactory,
+  type Shift,
+} from "@/factory/store";
+import { ProductionRows, RepairBlock, useProduction } from "@/factory/production";
+import { catalogThumbnails } from "@/factory/thumbnails";
+import { LANG, LANG_LABELS, LANGS, setLang, tr } from "@/lib/i18n";
+
+const num = (n: number) => Math.round(n).toLocaleString("en-US");
+
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  active,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold disabled:opacity-40 ${
+        active ? "bg-brand text-white" : "bg-line-2 text-ink-2 hover:bg-brand-soft hover:text-brand"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function FactoryHeader() {
+  const shift = useFactory((s) => s.shift);
+  const showRoof = useFactory((s) => s.showRoof);
+  const animate = useFactory((s) => s.animate);
+  const view = useFactory((s) => s.view);
+  const canUndo = useFactory((s) => s.past.length > 0);
+  const canRedo = useFactory((s) => s.future.length > 0);
+  const file = useRef<HTMLInputElement>(null);
+  const [message, setMessage] = useState("");
+
+  const exportJson = () => {
+    const blob = new Blob([JSON.stringify(currentLayout(), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "factory-layout.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importJson = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      const layout = parseLayout(JSON.parse(await f.text()));
+      if (!layout) throw new Error("bad layout");
+      useFactory.getState().load(layout);
+      setMessage(tr("배치를 불러왔습니다", "Layout imported", "นำเข้าผังแล้ว"));
+    } catch {
+      setMessage(
+        tr("배치 파일을 읽을 수 없습니다", "Could not read that layout file", "อ่านไฟล์ผังนี้ไม่ได้"),
+      );
+    }
+    if (file.current) file.current.value = "";
+    setTimeout(() => setMessage(""), 3000);
+  };
+
+  const reset = () => {
+    if (
+      window.confirm(
+        tr(
+          "기본 배치로 되돌릴까요? (실행 취소로 복구할 수 있습니다)",
+          "Reset to the default layout? (You can undo this.)",
+          "รีเซ็ตเป็นผังเริ่มต้นหรือไม่ (ย้อนกลับได้ด้วยปุ่มเลิกทำ)",
+        ),
+      )
+    )
+      useFactory.getState().reset();
+  };
+
+  return (
+    <header className="pointer-events-auto absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white/95 px-4 backdrop-blur">
+      <Link
+        href="/"
+        className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-line-2 px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-brand-soft hover:text-brand"
+      >
+        <ArrowLeftIcon size={14} />
+        {tr("물류 관제", "Control room", "ศูนย์ควบคุม")}
+      </Link>
+      <div className="flex shrink-0 items-center gap-2">
+        <WarehouseIcon size={20} className="text-brand" />
+        <span className="whitespace-nowrap text-[16px] font-extrabold tracking-[-0.02em]">
+          {tr("PQM 공장 배치", "PQM Factory Layout", "ผังโรงงาน PQM")}
+        </span>
+      </div>
+      {message && (
+        <span className="rise rounded-md bg-ok-soft px-2 py-1 text-[11.5px] font-semibold text-ok">
+          {message}
+        </span>
+      )}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <div
+          className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
+          role="group"
+          aria-label={tr("근무조", "Shift", "กะ")}
+        >
+          {(["day", "night"] as Shift[]).map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={shift === s}
+              onClick={() => useFactory.getState().setShift(s)}
+              className={`flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold ${
+                shift === s ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              {s === "day" ? <SunIcon size={13} /> : <MoonIcon size={13} />}
+              {s === "day" ? tr("주간조", "Day shift", "กะเช้า") : tr("야간조", "Night shift", "กะค่ำ")}
+            </button>
+          ))}
+        </div>
+        <div
+          className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
+          role="group"
+          aria-label={tr("보기 방식", "View", "มุมมอง")}
+        >
+          {(["3d", "plan"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => useFactory.getState().setView(v)}
+              className={`h-7 rounded-full px-2.5 text-[12px] font-semibold ${
+                view === v ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              {v === "3d" ? "3D" : tr("평면도", "Floor plan", "แผนผัง")}
+            </button>
+          ))}
+        </div>
+        <IconButton
+          label={tr("사람 움직임 켜기/끄기", "People move / stand still", "เปิด/ปิดการเคลื่อนไหวของคน")}
+          active={animate}
+          onClick={() => useFactory.getState().setAnimate(!animate)}
+        >
+          {tr("움직임", "Motion", "เคลื่อนไหว")}
+        </IconButton>
+        <IconButton
+          label={tr("지붕 보기", "Show roof", "แสดงหลังคา")}
+          active={showRoof}
+          onClick={() => useFactory.getState().setShowRoof(!showRoof)}
+        >
+          {tr("지붕", "Roof", "หลังคา")}
+        </IconButton>
+        <IconButton
+          label={tr("실행 취소 (Ctrl+Z)", "Undo (Ctrl+Z)", "เลิกทำ (Ctrl+Z)")}
+          disabled={!canUndo}
+          onClick={() => useFactory.getState().undo()}
+        >
+          <Undo2Icon size={14} />
+        </IconButton>
+        <IconButton
+          label={tr("다시 실행 (Ctrl+Y)", "Redo (Ctrl+Y)", "ทำซ้ำ (Ctrl+Y)")}
+          disabled={!canRedo}
+          onClick={() => useFactory.getState().redo()}
+        >
+          <Redo2Icon size={14} />
+        </IconButton>
+        <IconButton label={tr("기본 배치로", "Reset to default", "รีเซ็ตเป็นค่าเริ่มต้น")} onClick={reset}>
+          <RotateCcwIcon size={14} />
+        </IconButton>
+        <IconButton
+          label={tr("배치 내보내기 (JSON)", "Export layout (JSON)", "ส่งออกผัง (JSON)")}
+          onClick={exportJson}
+        >
+          <DownloadIcon size={14} />
+          {tr("내보내기", "Export", "ส่งออก")}
+        </IconButton>
+        <IconButton
+          label={tr("배치 가져오기 (JSON)", "Import layout (JSON)", "นำเข้าผัง (JSON)")}
+          onClick={() => file.current?.click()}
+        >
+          <UploadIcon size={14} />
+          {tr("가져오기", "Import", "นำเข้า")}
+        </IconButton>
+        <input
+          ref={file}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={(e) => importJson(e.target.files?.[0])}
+        />
+        <div
+          className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
+          role="group"
+          aria-label={tr("화면 언어", "Display language", "ภาษาที่แสดง")}
+        >
+          {LANGS.map((l) => (
+            <button
+              key={l}
+              type="button"
+              aria-pressed={LANG === l}
+              onClick={() => setLang(l)}
+              className={`h-7 rounded-full px-2 text-[11px] font-semibold ${LANG === l ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+            >
+              {LANG_LABELS[l]}
+            </button>
+          ))}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function PaletteButton({
+  kind,
+  label,
+  sub,
+  color,
+  thumb,
+}: {
+  kind: ItemKind;
+  label: string;
+  sub: string;
+  color: string;
+  thumb?: string;
+}) {
+  const placing = useFactory((s) => s.placing);
+  const active = placing === kind;
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={() => useFactory.getState().setPlacing(active ? null : kind)}
+      className={`flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left ${
+        active ? "bg-brand-soft ring-1 ring-brand" : "hover:bg-line-2"
+      }`}
+    >
+      {/* small preview rendered from the real 3D model; colour swatch until it is ready */}
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#F2F5FC] ring-1 ring-line-2">
+        {thumb ? (
+          <img
+            src={thumb}
+            alt=""
+            width={40}
+            height={40}
+            className="h-10 w-10 max-w-none object-contain"
+            draggable={false}
+          />
+        ) : (
+          <span className="h-3.5 w-3.5 rounded-[4px]" style={{ background: color }} />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-semibold text-ink">{label}</span>
+        <span className="num block truncate text-[11px] text-muted">{sub}</span>
+      </span>
+    </button>
+  );
+}
+
+export function Palette() {
+  const placing = useFactory((s) => s.placing);
+  const items = useFactory((s) => s.items);
+  const counts = useMemo(() => countByKind(items), [items]);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    // render the previews just after first paint so the editor itself appears first
+    const id = setTimeout(() => setThumbs(catalogThumbnails()), 60);
+    return () => clearTimeout(id);
+  }, []);
+  const sizeLabel = (k: StructureKind) => {
+    const spec = STRUCTURES[k];
+    return resizeOf(k) === "length" ? `${spec.w} m` : `${spec.w}×${spec.d} m`;
+  };
+  return (
+    <aside
+      className="panel pointer-events-auto absolute left-4 top-[72px] z-20 flex max-h-[calc(100%-90px)] w-[250px] flex-col p-2"
+      aria-label={tr("배치 도구", "Placement tools", "เครื่องมือวางผัง")}
+    >
+      <button
+        type="button"
+        aria-pressed={!placing}
+        onClick={() => useFactory.getState().setPlacing(null)}
+        className={`mb-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] font-semibold ${
+          !placing ? "bg-ink text-white" : "text-ink-2 hover:bg-line-2"
+        }`}
+      >
+        <MousePointer2Icon size={14} />
+        {tr("선택 · 이동", "Select · move", "เลือก · ย้าย")}
+      </button>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div className="px-2 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wide text-muted">
+          {tr("건물 · 부지", "Buildings · areas", "อาคาร · พื้นที่")}
+        </div>
+        {BUILDING_KINDS.map((k) => (
+          <PaletteButton
+            key={k}
+            kind={k}
+            label={STRUCTURES[k].label}
+            sub={sizeLabel(k)}
+            color={STRUCTURES[k].roof}
+            thumb={thumbs[k]}
+          />
+        ))}
+        <div className="px-2 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+          {tr("부지 시설물", "Site objects", "สิ่งของในพื้นที่")}
+        </div>
+        {SITE_KINDS.map((k) => (
+          <PaletteButton
+            key={k}
+            kind={k}
+            label={STRUCTURES[k].label}
+            sub={sizeLabel(k)}
+            color={STRUCTURES[k].roof}
+            thumb={thumbs[k]}
+          />
+        ))}
+        {(
+          [
+            [tr("사람", "People", "พนักงาน"), PEOPLE_KINDS],
+            [tr("사무 가구", "Office furniture", "เฟอร์นิเจอร์สำนักงาน"), FURNITURE_KINDS],
+          ] as [string, StructureKind[]][]
+        ).map(([title, kinds]) => (
+          <div key={title}>
+            <div className="px-2 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+              {title}
+            </div>
+            {kinds.map((k) => (
+              <PaletteButton
+                key={k}
+                kind={k}
+                label={STRUCTURES[k].label}
+                sub={sizeLabel(k)}
+                color={STRUCTURES[k].roof}
+                thumb={thumbs[k]}
+              />
+            ))}
+          </div>
+        ))}
+        <div className="px-2 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+          {tr("CNC 설비", "CNC machines", "เครื่องจักร CNC")}
+        </div>
+        {MACHINE_KINDS.map((k) => (
+          <PaletteButton
+            key={k}
+            kind={k}
+            label={MACHINES[k].label}
+            sub={tr(`${num(counts[k])}대`, `${num(counts[k])} placed`, `${num(counts[k])} เครื่อง`)}
+            color={MACHINES[k].color}
+            thumb={thumbs[k]}
+          />
+        ))}
+      </div>
+      <p className="mt-1 border-t border-line-2 px-2 pt-2 text-[11px] leading-snug text-muted">
+        {placing
+          ? tr(
+              "바닥을 클릭해 놓습니다 · R 회전 · Esc 취소",
+              "Click the ground to place · R rotates · Esc cancels",
+              "คลิกพื้นเพื่อวาง · R หมุน · Esc ยกเลิก",
+            )
+          : tr(
+              "항목을 끌어 옮깁니다 · R 회전 · Delete 삭제",
+              "Drag an item to move it · R rotates · Delete removes",
+              "ลากเพื่อย้าย · R หมุน · Delete ลบ",
+            )}
+      </p>
+    </aside>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 9999,
+}: {
+  label: string;
+  value: number;
+  onChange: (n: number) => void;
+  min?: number;
+  max?: number;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-2 py-1 text-[12px]">
+      <span className="text-muted">{label}</span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="num h-7 w-[84px] rounded-md border border-line bg-white px-2 text-right text-[12.5px] font-semibold text-ink outline-none focus:border-brand"
+      />
+    </label>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  sub,
+  tone = "ink",
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: "ink" | "ok" | "warn";
+}) {
+  const color = tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-ink";
+  return (
+    <div className="min-w-0 rounded-xl border border-line-2 bg-[#FAFBFE] px-2.5 py-2">
+      <div className="truncate text-[11px] text-muted">{label}</div>
+      <div className={`num text-[18px] font-extrabold leading-tight ${color}`}>{value}</div>
+      {sub && <div className="truncate text-[10.5px] text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+/** Today's production figures of the selected machine, shown inside the editor's side panel. */
+function SelectedProduction({ id }: { id: string }) {
+  const found = useProduction(id);
+  if (!found) return null;
+  return (
+    <div className="mt-2">
+      <div className="rounded-lg bg-line-2 px-2 py-1 text-center text-[11.5px] font-bold text-ink">
+        {tr("일일 생산 현황 (시뮬레이션)", "Daily production (simulated)", "ข้อมูลการผลิตประจำวัน (จำลอง)")}
+      </div>
+      <ProductionRows data={found.data} />
+      <RepairBlock id={id} data={found.data} />
+    </div>
+  );
+}
+
+function SelectedItem() {
+  const item = useFactory((s) => s.items.find((i) => i.id === s.selectedId));
+  if (!item)
+    return (
+      <p className="py-2 text-[12px] text-muted">
+        {tr(
+          "항목을 클릭하면 여기에서 편집할 수 있습니다",
+          "Click an item to edit it here",
+          "คลิกสิ่งของเพื่อแก้ไขที่นี่",
+        )}
+      </p>
+    );
+  const machine = isMachineKind(item.kind);
+  const spec = machine
+    ? MACHINES[item.kind as keyof typeof MACHINES]
+    : STRUCTURES[item.kind as StructureKind];
+  const [w, d] = footprint(item);
+  const s = useFactory.getState();
+  const site = isSiteProp(item.kind);
+  const resize = machine ? "none" : resizeOf(item.kind as StructureKind);
+  const minSize = site ? 1 : 4;
+  return (
+    <div>
+      <div className="flex items-center gap-2 pb-1">
+        <span
+          className="h-3.5 w-3.5 rounded-[4px]"
+          style={{ background: machine ? spec.color : (spec as any).roof }}
+        />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-ink">{spec.label}</span>
+        <span className="num text-[11px] text-muted">
+          {w}×{d} m
+        </span>
+      </div>
+      {!site && (
+        <label className="flex items-center justify-between gap-2 py-1 text-[12px]">
+          <span className="text-muted">
+            {machine
+              ? tr("설비 번호", "Machine no.", "หมายเลขเครื่อง")
+              : isMultiStorey(item.kind)
+                ? tr("간판 이름", "Sign name", "ชื่อบนป้าย")
+                : tr("이름", "Name", "ชื่อ")}
+          </span>
+          <input
+            value={item.name ?? ""}
+            placeholder={spec.label}
+            maxLength={40}
+            onChange={(e) => s.patch(item.id, { name: e.target.value })}
+            className="h-7 w-[150px] rounded-md border border-line bg-white px-2 text-[12.5px] text-ink outline-none focus:border-brand"
+          />
+        </label>
+      )}
+      <NumberField
+        label="X (m)"
+        value={item.x}
+        min={-LAND.w / 2}
+        max={LAND.w / 2}
+        onChange={(v) => s.patch(item.id, { x: v })}
+      />
+      <NumberField
+        label="Z (m)"
+        value={item.z}
+        min={-LAND.d / 2}
+        max={LAND.d / 2}
+        onChange={(v) => s.patch(item.id, { z: v })}
+      />
+      {!machine && (
+        <>
+          {resize !== "none" && (
+            <NumberField
+              label={
+                site ? tr("길이 (m)", "Length (m)", "ยาว (ม.)") : tr("가로 (m)", "Width (m)", "กว้าง (ม.)")
+              }
+              value={item.w ?? 0}
+              min={minSize}
+              max={LAND.w}
+              onChange={(v) => s.patch(item.id, { w: v })}
+            />
+          )}
+          {resize === "both" && (
+            <NumberField
+              label={site ? tr("폭 (m)", "Width (m)", "กว้าง (ม.)") : tr("세로 (m)", "Depth (m)", "ลึก (ม.)")}
+              value={item.d ?? 0}
+              min={minSize}
+              max={LAND.d}
+              onChange={(v) => s.patch(item.id, { d: v })}
+            />
+          )}
+          {isMultiStorey(item.kind) && (
+            <NumberField
+              label={tr("층수", "Floors", "จำนวนชั้น")}
+              value={floorsOf(item)}
+              min={1}
+              max={MAX_FLOORS}
+              onChange={(v) => s.patch(item.id, { floors: v })}
+            />
+          )}
+        </>
+      )}
+      {machine && (
+        <NumberField
+          label={tr(
+            "라인 (1-2: 1공장 · 3-6: 2공장)",
+            "Line (1-2 Plant 1 · 3-6 Plant 2)",
+            "Line (1-2 โรงงาน 1 · 3-6 โรงงาน 2)",
+          )}
+          value={item.line ?? 0}
+          min={1}
+          max={6}
+          onChange={(v) => s.patch(item.id, { line: Math.min(6, Math.max(1, Math.round(v) || 1)) })}
+        />
+      )}
+      {machine && <SelectedProduction id={item.id} />}
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          onClick={() => s.rotate(item.id)}
+          className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-line-2 text-[12px] font-semibold text-ink-2 hover:bg-brand-soft hover:text-brand"
+        >
+          <RotateCwIcon size={14} />
+          {tr("90° 회전", "Rotate 90°", "หมุน 90°")}
+        </button>
+        <button
+          type="button"
+          onClick={() => s.remove(item.id)}
+          className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-bad-soft text-[12px] font-semibold text-bad hover:brightness-95"
+        >
+          <Trash2Icon size={14} />
+          {tr("삭제", "Delete", "ลบ")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Summary() {
+  const items = useFactory((s) => s.items);
+  const shift = useFactory((s) => s.shift);
+  const staff = useFactory((s) => s.staff);
+  const perWorker = useFactory((s) => s.machinesPerWorker);
+  const counts = useMemo(() => countByKind(items), [items]);
+  const plan = useMemo(() => staffing(items, staff[shift], perWorker), [items, staff, shift, perWorker]);
+  const diff = plan.total - TARGET_MACHINES;
+  const s = useFactory.getState();
+  return (
+    <aside
+      className="panel scroll-thin pointer-events-auto absolute right-4 top-[72px] z-20 max-h-[calc(100%-90px)] w-[300px] overflow-y-auto p-3"
+      aria-label={tr("공장 요약", "Plant summary", "สรุปโรงงาน")}
+    >
+      <div className="grid grid-cols-2 gap-2">
+        <Stat
+          label={tr("설비 합계", "Machines", "เครื่องจักรทั้งหมด")}
+          value={num(plan.total)}
+          sub={
+            diff === 0
+              ? tr(
+                  `목표 ${TARGET_MACHINES}대`,
+                  `Target ${TARGET_MACHINES}`,
+                  `เป้าหมาย ${TARGET_MACHINES} เครื่อง`,
+                )
+              : tr(
+                  `목표 ${TARGET_MACHINES}대 대비 ${diff > 0 ? "+" : ""}${diff}`,
+                  `${diff > 0 ? "+" : ""}${diff} vs target ${TARGET_MACHINES}`,
+                  `${diff > 0 ? "+" : ""}${diff} จากเป้า ${TARGET_MACHINES}`,
+                )
+          }
+          tone={diff === 0 ? "ink" : "warn"}
+        />
+        <Stat
+          label={
+            shift === "day"
+              ? tr("주간조 인원", "Day-shift staff", "พนักงานกะเช้า")
+              : tr("야간조 인원", "Night-shift staff", "พนักงานกะค่ำ")
+          }
+          value={num(staff[shift])}
+          sub={tr(
+            `설비 배치 ${plan.workers}명`,
+            `${plan.workers} at machines`,
+            `ประจำเครื่อง ${plan.workers} คน`,
+          )}
+        />
+        <Stat
+          label={tr("가동 중", "Running now", "กำลังเดินเครื่อง")}
+          value={num(plan.running)}
+          tone="ok"
+          sub={`${plan.total ? Math.round((plan.running / plan.total) * 100) : 0}%`}
+        />
+        <Stat
+          label={tr("대기", "Idle", "หยุดรอ")}
+          value={num(plan.idle)}
+          tone={plan.idle ? "warn" : "ink"}
+          sub={tr("담당자 없음", "No operator", "ไม่มีผู้ควบคุม")}
+        />
+      </div>
+
+      <div className="pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+        {tr("근무 인원", "Staffing", "กำลังคน")}
+      </div>
+      <NumberField
+        label={tr("주간조 (명)", "Day shift (people)", "กะเช้า (คน)")}
+        value={staff.day}
+        onChange={(v) => s.setStaff("day", v)}
+      />
+      <NumberField
+        label={tr("야간조 (명)", "Night shift (people)", "กะค่ำ (คน)")}
+        value={staff.night}
+        onChange={(v) => s.setStaff("night", v)}
+      />
+      <NumberField
+        label={tr("1인당 담당 설비", "Machines per operator", "เครื่องต่อพนักงาน 1 คน")}
+        value={perWorker}
+        min={1}
+        max={4}
+        onChange={(v) => s.setMachinesPerWorker(v)}
+      />
+
+      <div className="pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+        {tr("설비 종류별", "By machine type", "แยกตามประเภทเครื่อง")}
+      </div>
+      <div className="divide-y divide-line-2">
+        {MACHINE_KINDS.map((k) => (
+          <div key={k} className="flex items-center gap-2 py-[5px] text-[12px]">
+            <span className="h-3 w-3 shrink-0 rounded-[3px]" style={{ background: MACHINES[k].color }} />
+            <span className="min-w-0 flex-1 truncate text-ink-2">{MACHINES[k].label}</span>
+            <span className="num font-semibold text-ink">{num(counts[k])}</span>
+            <span className="num w-10 text-right text-[11px] text-faint">/ {MACHINES[k].count}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">
+        {tr("선택한 항목", "Selected item", "สิ่งที่เลือก")}
+      </div>
+      <SelectedItem />
+
+      <p className="mt-3 border-t border-line-2 pt-2 text-[10.5px] leading-snug text-muted">
+        {tr(
+          `부지 ${LAND.w}×${LAND.d} m · 배치는 이 브라우저에 자동 저장됩니다. 녹색 등은 현재 근무조에 담당자가 있는 설비입니다.`,
+          `Site ${LAND.w}×${LAND.d} m · The layout saves automatically in this browser. A green lamp marks a machine with an operator in the current shift.`,
+          `พื้นที่ ${LAND.w}×${LAND.d} ม. · ผังบันทึกอัตโนมัติในเบราว์เซอร์นี้ ไฟสีเขียวคือเครื่องที่มีผู้ควบคุมในกะปัจจุบัน`,
+        )}
+      </p>
+    </aside>
+  );
+}

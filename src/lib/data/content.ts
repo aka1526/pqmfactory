@@ -1,0 +1,883 @@
+import { pick, tr } from "@/lib/i18n";
+export const FLOW_LINKS = [
+  {
+    key: "icgj",
+    label: tr(
+      "이천 FC ↔ 곤지암 (윙바디)",
+      "Icheon FC ↔ Gonjiam (wing-body)",
+      "อีชอน FC ↔ กนจีอัม (วิงบอดี้)",
+    ),
+    color: "#3D63FF",
+    pts: [
+      [373, 38],
+      [373, 46],
+      [62, 46],
+      [62, 38],
+    ],
+  },
+  {
+    key: "gjin",
+    label: tr(
+      "곤지암 ↔ 인천 (11톤 간선)",
+      "Gonjiam ↔ Incheon (11-ton linehaul)",
+      "กนจีอัม ↔ อินชอน (สายหลัก 11 ตัน)",
+    ),
+    color: "#7A5CFF",
+    pts: [
+      [61, 38],
+      [61, 50],
+      [-391, 50],
+      [-391, 38],
+    ],
+  },
+  {
+    key: "intw",
+    label: tr(
+      "인천 ↔ 누리마을 (1톤 배송)",
+      "Incheon ↔ Nuri Village (1-ton delivery)",
+      "อินชอน ↔ หมู่บ้านนูรี (รถส่ง 1 ตัน)",
+    ),
+    color: "#16B3A8",
+    pts: [
+      [-394, 38],
+      [-394, 150],
+      [-520, 150],
+    ],
+  },
+  {
+    key: "bsgj",
+    label: tr(
+      "부산신항 ↔ 곤지암 CY (트레일러)",
+      "Busan New Port ↔ Gonjiam CY (trailer)",
+      "ท่าเรือใหม่ปูซาน ↔ กนจีอัม CY (เทรลเลอร์)",
+    ),
+    color: "#FF8A3D",
+    pts: [
+      [64, 38],
+      [64, 53],
+      [180, 53],
+      [180, 292],
+      [262, 292],
+    ],
+  },
+  {
+    key: "gjap",
+    label: tr(
+      "곤지암 ↔ 인천공항 (항공 화물)",
+      "Gonjiam ↔ Incheon Airport (air cargo)",
+      "กนจีอัม ↔ สนามบินอินชอน (คาร์โกทางอากาศ)",
+    ),
+    color: "#3A9BD9",
+    pts: [
+      [59, 38],
+      [59, 44],
+      [-700, 44],
+      [-700, -14],
+      [-940, -14],
+    ],
+  },
+  {
+    key: "gjdj",
+    label: tr(
+      "곤지암 ↔ 대전 중부허브 (11톤 간선)",
+      "Gonjiam ↔ Daejeon Central Hub (11-ton linehaul)",
+      "กนจีอัม ↔ ฮับกลางแทจอน (สายหลัก 11 ตัน)",
+    ),
+    color: "#E0A100",
+    pts: [
+      [64, 38],
+      [64, 51],
+      [701, 51],
+      [701, -14],
+      [640, -14],
+    ],
+  },
+];
+export const DELIVERY_NOTES = pick(
+  [
+    "문 앞에 놓아주세요",
+    "부재 시 경비실에 맡겨 주세요",
+    "무인택배함에 넣어주시고 비번 문자 부탁드려요",
+    "아기가 자고 있어요. 벨 누르지 말고 노크도 하지 마세요",
+    "깨지기 쉬운 유리 제품이에요 조심히 다뤄주세요",
+    "도착하면 전화 주세요 직접 받을게요",
+    "이번 주는 집에 없어서 다음 주 월요일에 와주세요",
+    "문 앞에 두지 말고 꼭 경비실에!",
+    "무인택배함에 넣어 주세요. 안 되면 경비실에",
+    "강아지가 짖어요 벨X 문앞O",
+    "냉동식품이라 빨리 받아야 해요, 직접 전해 주세요",
+    "계란 들어있음 취급주의",
+    "공동현관 비번 1234#, 문 앞에 놔 주세요",
+    "배송 전에 문자 한 통만 주세요",
+    "경비실은 안 받아요. 무인함에 부탁해요",
+    "초인종 누르지 마시고 문 앞에 두세요",
+    "택배함 꽉 차 있으면 경비실에 두세요",
+    "재택근무 중이라 벨 누르시면 나갈게요",
+    "와인 2병이에요 눕히지 말아주세요",
+    "현관 앞 신발장 위에 올려주세요",
+    "",
+    "",
+    "",
+  ],
+  [
+    "Please leave it at the door",
+    "If I'm out, please leave it at the security office",
+    "Please put it in the parcel locker and text me the code",
+    "Baby's sleeping. Please don't ring the bell and don't knock either",
+    "It's fragile glassware, please handle with care",
+    "Call me when you get here, I'll take it in person",
+    "I'm away this week, so please come next Monday",
+    "Don't leave it at the door, security office only!",
+    "Please put it in the parcel locker. If you can't, the security office",
+    "Dog barks. No bell, door OK",
+    "It's frozen food so I need it quickly, please hand it to me directly",
+    "Contains eggs, handle with care",
+    "Building entrance code 1234#, please leave it at the door",
+    "Just send me a text before delivery",
+    "The security office won't accept parcels. Locker please",
+    "Please don't ring the doorbell, just leave it at the door",
+    "If the parcel locker is full, leave it at the security office",
+    "I'm working from home, ring the bell and I'll come out",
+    "It's 2 bottles of wine, please don't lay it on its side",
+    "Please put it on top of the shoe cabinet by the front door",
+    "",
+    "",
+    "",
+  ],
+);
+export const SITE_REPORTS = pick(
+  [
+    {
+      site: "GJ",
+      source: "출고 도크 작업자",
+      text: "3번 출고 도크 레벨러에서 쇳소리 나요. 작동은 됩니다",
+    },
+    {
+      site: "GJ",
+      source: "하차장 작업자",
+      text: "하차장 바닥에 유압유 새서 지게차 미끄러질 뻔했어요",
+    },
+    {
+      site: "GJ",
+      source: "분류 라인",
+      text: "랩핑 풀린 파렛트에서 상자 3개 떨어져 찌그러짐",
+    },
+    {
+      site: "GJ",
+      source: "분류 라인",
+      text: "S1 컨베이어 벨트 사이에 장갑 끼여서 비상정지 눌렀어요",
+    },
+    {
+      site: "IC",
+      source: "피킹 스테이션",
+      text: "AMR 7번이 선반 들고 멈춰서 통로 막고 있어요",
+    },
+    {
+      site: "IC",
+      source: "냉동 도크",
+      text: "냉동 2번 도크 셔터가 반만 열려요",
+    },
+    {
+      site: "IC",
+      source: "랩핑기",
+      text: "랩핑 필름 거의 다 떨어짐, 교체 필요",
+    },
+    {
+      site: "IC",
+      source: "보관동 작업자",
+      text: "랙 3단에서 상자 떨어져서 작업자 어깨 다침",
+    },
+    {
+      site: "IN",
+      source: "휠소터",
+      text: "휠소터 S2 스캐너 인식 안 돼서 라인 멈춤",
+    },
+    {
+      site: "IN",
+      source: "간선 하차",
+      text: "신축 컨베이어 끝단 롤러가 헛돌아요",
+    },
+    {
+      site: "IN",
+      source: "배송 기사",
+      text: "슈트에 물량이 너무 쌓여서 바닥으로 떨어지고 있어요",
+    },
+    {
+      site: "TW",
+      source: "배송 기사",
+      text: "누리마을 101동 경비실이 택배 안 받는다고 함",
+    },
+    {
+      site: "TW",
+      source: "고객센터",
+      text: "고객이 상자 젖어서 왔다고 사진 보내옴",
+    },
+    {
+      site: "TW",
+      source: "배송 기사",
+      text: "단지 안 지하주차장 입구 공사 중이라 우회합니다",
+    },
+    {
+      site: "TW",
+      source: "고객센터",
+      text: "103동 고객이 배송 완료 문자 받았는데 물건이 없다고 함",
+    },
+    {
+      site: "BS",
+      source: "안벽 크레인",
+      text: "STS-2 스프레더 잠금 센서 오류 반복",
+    },
+    {
+      site: "BS",
+      source: "야드 관제",
+      text: "강풍 예보로 오후 크레인 작업 중단 검토 필요",
+    },
+    {
+      site: "BS",
+      source: "게이트",
+      text: "트레일러 3대 게이트 서류 확인으로 15분 대기",
+    },
+    {
+      site: "GJ",
+      source: "관리팀",
+      text: "오늘 점심 메뉴 공지 확인 부탁드려요",
+    },
+    {
+      site: "IN",
+      source: "간선 기사",
+      text: "고속도로 사고로 인천행 간선 30분 지연 예상",
+    },
+  ],
+  [
+    {
+      site: "GJ",
+      source: "Outbound dock worker",
+      text: "Dock leveler at outbound dock 3 is making a metal grinding noise. It still works",
+    },
+    {
+      site: "GJ",
+      source: "Unloading bay worker",
+      text: "Hydraulic oil leaking on the unloading bay floor, a forklift nearly slid",
+    },
+    {
+      site: "GJ",
+      source: "Sort line",
+      text: "3 boxes fell off a pallet with loose wrap and got crushed",
+    },
+    {
+      site: "GJ",
+      source: "Sort line",
+      text: "A glove got caught between the S1 conveyor belts, hit the emergency stop",
+    },
+    {
+      site: "IC",
+      source: "Picking station",
+      text: "AMR 7 stopped while carrying a shelf and is blocking the aisle",
+    },
+    {
+      site: "IC",
+      source: "Freezer dock",
+      text: "Shutter on freezer dock 2 only opens halfway",
+    },
+    {
+      site: "IC",
+      source: "Wrapping machine",
+      text: "Stretch film almost out, needs replacing",
+    },
+    {
+      site: "IC",
+      source: "Storage building worker",
+      text: "A box fell from rack level 3 and hurt a worker's shoulder",
+    },
+    {
+      site: "IN",
+      source: "Wheel sorter",
+      text: "Wheel sorter S2 scanner isn't reading, line stopped",
+    },
+    {
+      site: "IN",
+      source: "Linehaul unloading",
+      text: "Roller at the end of the extendable conveyor is spinning freely",
+    },
+    {
+      site: "IN",
+      source: "Delivery driver",
+      text: "Chute is so overloaded that parcels are falling onto the floor",
+    },
+    {
+      site: "TW",
+      source: "Delivery driver",
+      text: "Security office at Nuri Village Bldg 101 says they won't take parcels",
+    },
+    {
+      site: "TW",
+      source: "Customer center",
+      text: "Customer sent a photo saying the box arrived wet",
+    },
+    {
+      site: "TW",
+      source: "Delivery driver",
+      text: "Underground parking entrance in the complex is under construction, taking a detour",
+    },
+    {
+      site: "TW",
+      source: "Customer center",
+      text: "Customer in Bldg 103 got a delivered text but says the item isn't there",
+    },
+    {
+      site: "BS",
+      source: "Quay crane",
+      text: "STS-2 spreader lock sensor error keeps repeating",
+    },
+    {
+      site: "BS",
+      source: "Yard control",
+      text: "Strong wind forecast, need to consider halting crane work this afternoon",
+    },
+    {
+      site: "BS",
+      source: "Gate",
+      text: "3 trailers waiting 15 min at the gate for paperwork checks",
+    },
+    {
+      site: "GJ",
+      source: "Admin team",
+      text: "Please check the notice for today's lunch menu",
+    },
+    {
+      site: "IN",
+      source: "Linehaul driver",
+      text: "Highway accident, Incheon-bound linehaul expected 30 min late",
+    },
+  ],
+);
+export const ADDRESS_CASES = pick(
+  [
+    {
+      label: "인천 서구 누리마을로 12 1O3동 12O4호 (잉크 번짐)",
+      item: "세탁세제 3L",
+      truth: "IN",
+    },
+    {
+      label: "부산 강서 신항배후로 220 사무동 2층",
+      item: "보조배터리 20000mAh 10개",
+      truth: "BS",
+    },
+    {
+      label: "대전 대덕구 누리물류로 45",
+      item: "냉동 만두 2kg",
+      truth: "DJ",
+    },
+    {
+      label: "원주시 단구로 17 ○○아파트",
+      item: "골프백 (캐디백)",
+      truth: "WJ",
+    },
+    {
+      label: "대구 동구 동부로 88 3F",
+      item: "노트북",
+      truth: "DG",
+    },
+    {
+      label: "곤지암읍 누리로 7",
+      item: "자전거 (완성차)",
+      truth: "GJ",
+    },
+    {
+      label: "세종 한누리대로 300 상가 102",
+      item: "계란 30구",
+      truth: "DJ",
+    },
+    {
+      label: "김해 장유로 50 1층",
+      item: "참기름 1.8L",
+      truth: "BS",
+    },
+    {
+      label: "###  서구  ##동 ###호",
+      item: "의류",
+      truth: "unknown",
+    },
+    {
+      label: "춘천 퇴계로 99",
+      item: "한우 등심 1kg 냉장",
+      truth: "WJ",
+    },
+    {
+      label: "청주 상당구 상당로 10",
+      item: "헤어스프레이 6개",
+      truth: "DJ",
+    },
+    {
+      label: "경북 구미시 산동면 첨단로 5",
+      item: "전동킥보드 배터리",
+      truth: "DG",
+    },
+    {
+      label: "오포읍 신현로 33 (경기 광주)",
+      item: "화분 (도자기)",
+      truth: "GJ",
+    },
+    {
+      label: "인천 누리아파트 102동 (호수 지워짐)",
+      item: "생수 2L × 6입",
+      truth: "IN",
+    },
+    {
+      label: "창원 의창구 (라벨 찢어짐)",
+      item: "타이어 4개",
+      truth: "BS",
+    },
+    {
+      label: "포항 남구 해도동 21",
+      item: "냉동 대게 3kg",
+      truth: "DG",
+    },
+    {
+      label: "강릉 경포로 21 펜션 관리동",
+      item: "캠핑 의자",
+      truth: "WJ",
+    },
+    {
+      label: "천안 서북구 불당대로 7",
+      item: "액자 (유리)",
+      truth: "DJ",
+    },
+    {
+      label: "양산 물금읍 범어로 9",
+      item: "와인 6병",
+      truth: "BS",
+    },
+    {
+      label: "인천광역시 서구 누리로 3 편의점",
+      item: "컵라면 박스",
+      truth: "IN",
+    },
+  ],
+  [
+    {
+      label: "Nuri Village-ro 12, Seo-gu, Incheon, 1O3-dong 12O4-ho (ink smeared)",
+      item: "Laundry detergent 3L",
+      truth: "IN",
+    },
+    {
+      label: "Sinhangbaehu-ro 220, Gangseo, Busan, office bldg 2F",
+      item: "Power bank 20000mAh × 10",
+      truth: "BS",
+    },
+    {
+      label: "Nurimullyu-ro 45, Daedeok-gu, Daejeon",
+      item: "Frozen dumplings 2kg",
+      truth: "DJ",
+    },
+    {
+      label: "Dangu-ro 17, Wonju-si, ○○ Apt",
+      item: "Golf bag (caddie bag)",
+      truth: "WJ",
+    },
+    {
+      label: "Dongbu-ro 88, Dong-gu, Daegu 3F",
+      item: "Laptop",
+      truth: "DG",
+    },
+    {
+      label: "Nuri-ro 7, Gonjiam-eup",
+      item: "Bicycle (fully assembled)",
+      truth: "GJ",
+    },
+    {
+      label: "Hannuri-daero 300, Sejong, shop 102",
+      item: "Eggs × 30",
+      truth: "DJ",
+    },
+    {
+      label: "Jangyu-ro 50, Gimhae, 1F",
+      item: "Sesame oil 1.8L",
+      truth: "BS",
+    },
+    {
+      label: "###  Seo-gu  ##-dong ###-ho",
+      item: "Clothing",
+      truth: "unknown",
+    },
+    {
+      label: "Toegye-ro 99, Chuncheon",
+      item: "Hanwoo sirloin 1kg, chilled",
+      truth: "WJ",
+    },
+    {
+      label: "Sangdang-ro 10, Sangdang-gu, Cheongju",
+      item: "Hair spray × 6",
+      truth: "DJ",
+    },
+    {
+      label: "Cheomdan-ro 5, Sandong-myeon, Gumi-si, Gyeongbuk",
+      item: "E-scooter battery",
+      truth: "DG",
+    },
+    {
+      label: "Sinhyeon-ro 33, Opo-eup (Gwangju, Gyeonggi)",
+      item: "Flower pot (ceramic)",
+      truth: "GJ",
+    },
+    {
+      label: "Nuri Apt 102-dong, Incheon (unit no. rubbed out)",
+      item: "Bottled water 2L × 6",
+      truth: "IN",
+    },
+    {
+      label: "Uichang-gu, Changwon (label torn)",
+      item: "Tires × 4",
+      truth: "BS",
+    },
+    {
+      label: "Haedo-dong 21, Nam-gu, Pohang",
+      item: "Frozen snow crab 3kg",
+      truth: "DG",
+    },
+    {
+      label: "Gyeongpo-ro 21, Gangneung, guesthouse office bldg",
+      item: "Camping chair",
+      truth: "WJ",
+    },
+    {
+      label: "Buldang-daero 7, Seobuk-gu, Cheonan",
+      item: "Picture frame (glass)",
+      truth: "DJ",
+    },
+    {
+      label: "Beomeo-ro 9, Mulgeum-eup, Yangsan",
+      item: "Wine × 6 bottles",
+      truth: "BS",
+    },
+    {
+      label: "Nuri-ro 3, Seo-gu, Incheon, convenience store",
+      item: "Box of cup noodles",
+      truth: "IN",
+    },
+  ],
+);
+export const MANIFEST_CASES = pick(
+  [
+    {
+      declared: "화장품",
+      description: "SKIN CARE SET: TONER, CREAM, SERUM",
+      shipper: "누리마켓 셀러 #2281",
+      dest: "LAX",
+    },
+    {
+      declared: "화장품",
+      description: "NAIL POLISH REMOVER (ACETONE) 12 BOTTLES",
+      shipper: "누리마켓 셀러 #5120",
+      dest: "NRT",
+    },
+    {
+      declared: "전자기기",
+      description: "POWER BANK 20000MAH LITHIUM ION, 30 PCS",
+      shipper: "한빛전자 직판",
+      dest: "SIN",
+    },
+    {
+      declared: "의류",
+      description: "K-POP T-SHIRTS AND HOODIES",
+      shipper: "굿즈샵 서울",
+      dest: "JFK",
+    },
+    {
+      declared: "식품",
+      description: "KIMCHI 10KG, KEEP REFRIGERATED",
+      shipper: "전라 김치마을",
+      dest: "LAX",
+    },
+    {
+      declared: "식품",
+      description: "FROZEN DUMPLINGS -18C, 40 BOXES",
+      shipper: "누리푸드",
+      dest: "HKG",
+    },
+    {
+      declared: "완구",
+      description: "BUTANE GAS LIGHTERS 200 PCS",
+      shipper: "잡화도매 #77",
+      dest: "SYD",
+    },
+    {
+      declared: "서적",
+      description: "PRINTED BOOKS AND PHOTO ALBUMS",
+      shipper: "음반유통 케이",
+      dest: "FRA",
+    },
+    {
+      declared: "의약품",
+      description: "INSULIN PENS, KEEP AT 2-8C",
+      shipper: "바이오팜 코리아",
+      dest: "SIN",
+    },
+    {
+      declared: "생활용품",
+      description: "AEROSOL HAIR SPRAY 48 CANS UN1950",
+      shipper: "누리마켓 셀러 #9031",
+      dest: "NRT",
+    },
+    {
+      declared: "전자기기",
+      description: "SMARTPHONE CASES, NO BATTERY",
+      shipper: "케이스랩",
+      dest: "LAX",
+    },
+    {
+      declared: "잡화",
+      description: "E-CIGARETTE DEVICES WITH LITHIUM BATTERIES",
+      shipper: "잡화도매 #12",
+      dest: "JFK",
+    },
+    {
+      declared: "건강식품",
+      description: "RED GINSENG EXTRACT, 60 JARS",
+      shipper: "금산 인삼농협",
+      dest: "HKG",
+    },
+    {
+      declared: "의류",
+      description: "LEATHER HANDBAGS AND WALLETS",
+      shipper: "성수 공방",
+      dest: "CDG",
+    },
+  ],
+  [
+    {
+      declared: "Cosmetics",
+      description: "SKIN CARE SET: TONER, CREAM, SERUM",
+      shipper: "Nuri Market seller #2281",
+      dest: "LAX",
+    },
+    {
+      declared: "Cosmetics",
+      description: "NAIL POLISH REMOVER (ACETONE) 12 BOTTLES",
+      shipper: "Nuri Market seller #5120",
+      dest: "NRT",
+    },
+    {
+      declared: "Electronics",
+      description: "POWER BANK 20000MAH LITHIUM ION, 30 PCS",
+      shipper: "Hanbit Electronics direct",
+      dest: "SIN",
+    },
+    {
+      declared: "Apparel",
+      description: "K-POP T-SHIRTS AND HOODIES",
+      shipper: "Goods Shop Seoul",
+      dest: "JFK",
+    },
+    {
+      declared: "Food",
+      description: "KIMCHI 10KG, KEEP REFRIGERATED",
+      shipper: "Jeolla Kimchi Village",
+      dest: "LAX",
+    },
+    {
+      declared: "Food",
+      description: "FROZEN DUMPLINGS -18C, 40 BOXES",
+      shipper: "Nuri Food",
+      dest: "HKG",
+    },
+    {
+      declared: "Toys",
+      description: "BUTANE GAS LIGHTERS 200 PCS",
+      shipper: "General goods wholesale #77",
+      dest: "SYD",
+    },
+    {
+      declared: "Books",
+      description: "PRINTED BOOKS AND PHOTO ALBUMS",
+      shipper: "K Music Distribution",
+      dest: "FRA",
+    },
+    {
+      declared: "Pharmaceuticals",
+      description: "INSULIN PENS, KEEP AT 2-8C",
+      shipper: "Biopharm Korea",
+      dest: "SIN",
+    },
+    {
+      declared: "Household goods",
+      description: "AEROSOL HAIR SPRAY 48 CANS UN1950",
+      shipper: "Nuri Market seller #9031",
+      dest: "NRT",
+    },
+    {
+      declared: "Electronics",
+      description: "SMARTPHONE CASES, NO BATTERY",
+      shipper: "Case Lab",
+      dest: "LAX",
+    },
+    {
+      declared: "General goods",
+      description: "E-CIGARETTE DEVICES WITH LITHIUM BATTERIES",
+      shipper: "General goods wholesale #12",
+      dest: "JFK",
+    },
+    {
+      declared: "Health food",
+      description: "RED GINSENG EXTRACT, 60 JARS",
+      shipper: "Geumsan Ginseng Co-op",
+      dest: "HKG",
+    },
+    {
+      declared: "Apparel",
+      description: "LEATHER HANDBAGS AND WALLETS",
+      shipper: "Seongsu Workshop",
+      dest: "CDG",
+    },
+  ],
+);
+export const CARRIERS = {
+  nuri: {
+    name: tr("누리로지스", "Nuri Logistics", "นูรี โลจิสติกส์"),
+    en: "NURI LOGIS",
+    color: "#2F55E6",
+    dark: "#1E3BB3",
+    light: "#E6ECFF",
+  },
+  baro: {
+    name: tr("바로익스프레스", "Baro Express", "บาโร เอ็กซ์เพรส"),
+    en: "BARO EXPRESS",
+    color: "#13A39A",
+    dark: "#0C7A73",
+    light: "#DDF5F2",
+  },
+  donghae: {
+    name: tr("동해운수", "Donghae Transport", "ทงแฮ ทรานสปอร์ต"),
+    en: "DONGHAE TRANS",
+    color: "#F07A2A",
+    dark: "#C45A14",
+    light: "#FDEBDD",
+  },
+  hangil: {
+    name: tr("한길화물", "Hangil Cargo", "ฮันกิล คาร์โก"),
+    en: "HANGIL CARGO",
+    color: "#22377F",
+    dark: "#16245A",
+    light: "#E1E6F5",
+  },
+  nuriair: {
+    name: tr("누리항공 카고", "Nuri Air Cargo", "นูรี แอร์คาร์โก"),
+    en: "NURI AIR CARGO",
+    color: "#3A9BD9",
+    dark: "#1F6FA8",
+    light: "#E3F2FB",
+  },
+};
+export const ITEMS = {
+  water: {
+    name: tr("생수 2L × 6입", "Bottled water 2L × 6", "น้ำดื่ม 2 ลิตร × 6"),
+    category: tr("식품", "Food", "อาหาร"),
+    unitKg: 12.4,
+    look: "water",
+    perPallet: 60,
+  },
+  rice: {
+    name: tr("즉석밥 210g × 24입", "Instant rice 210g × 24", "ข้าวสวยพร้อมทาน 210 ก. × 24"),
+    category: tr("식품", "Food", "อาหาร"),
+    unitKg: 5.4,
+    look: "boxes",
+    perPallet: 96,
+  },
+  ramen: {
+    name: tr("라면 멀티팩 5입", "Ramen multipack × 5", "รามยอนแพ็ก × 5"),
+    category: tr("식품", "Food", "อาหาร"),
+    unitKg: 2.9,
+    look: "boxes",
+    perPallet: 120,
+  },
+  tissue: {
+    name: tr("화장지 30롤", "Toilet paper 30 rolls", "กระดาษชำระ 30 ม้วน"),
+    category: tr("생활용품", "Household", "ของใช้ในบ้าน"),
+    unitKg: 4.1,
+    look: "wrapped",
+    perPallet: 48,
+  },
+  detergent: {
+    name: tr("세탁세제 3L × 4입", "Laundry detergent 3L × 4", "น้ำยาซักผ้า 3 ลิตร × 4"),
+    category: tr("생활용품", "Household", "ของใช้ในบ้าน"),
+    unitKg: 13.2,
+    look: "boxes",
+    perPallet: 54,
+  },
+  petfood: {
+    name: tr("반려견 사료 6kg", "Dog food 6kg", "อาหารสุนัข 6 กก."),
+    category: tr("반려용품", "Pet supplies", "สินค้าสัตว์เลี้ยง"),
+    unitKg: 6.2,
+    look: "mixed",
+    perPallet: 80,
+  },
+  box: {
+    name: tr("택배 상자 (중)", "Shipping box (M)", "กล่องพัสดุ (M)"),
+    category: tr("포장재", "Packaging", "บรรจุภัณฑ์"),
+    unitKg: 0.4,
+    look: "boxes",
+    perPallet: 400,
+  },
+  helmet: {
+    name: tr("안전모", "Safety helmet", "หมวกนิรภัย"),
+    category: tr("안전용품", "Safety gear", "อุปกรณ์ความปลอดภัย"),
+    unitKg: 0.45,
+    look: "mixed",
+    perPallet: 120,
+  },
+};
+export const DRIVER_NAMES = pick(
+  "김도윤.이서준.박지호.최민재.정하준.강지훈.조은우.윤시우.장건우.임도현.한승민.오태윤.서준혁.신동하.권태양.황민성.안재원.송현우.류성진.전우진.이하은.박서연.최지아.정수아.김나연.배유나".split(
+    ".",
+  ),
+  "Kim Do-yun.Lee Seo-jun.Park Ji-ho.Choi Min-jae.Jeong Ha-jun.Kang Ji-hun.Jo Eun-u.Yun Si-u.Jang Geon-u.Lim Do-hyeon.Han Seung-min.Oh Tae-yun.Seo Jun-hyeok.Shin Dong-ha.Kwon Tae-yang.Hwang Min-seong.Ahn Jae-won.Song Hyeon-u.Ryu Seong-jin.Jeon U-jin.Lee Ha-eun.Park Seo-yeon.Choi Ji-a.Jeong Su-a.Kim Na-yeon.Bae Yu-na".split(
+    ".",
+  ),
+);
+export const SHOP_NAMES = pick(
+  ["하루마켓", "온담푸드", "다솜리빙", "바른생활몰", "초록상회", "모아마트", "해밀커머스", "늘봄유통"],
+  [
+    "Haru Market",
+    "Ondam Food",
+    "Dasom Living",
+    "Bareun Life Mall",
+    "Chorok Store",
+    "Moa Mart",
+    "Haemil Commerce",
+    "Neulbom Distribution",
+  ],
+);
+export const DISTRICTS = pick(
+  [
+    "곤지암읍",
+    "초월읍",
+    "도척면",
+    "퇴촌면",
+    "오포읍",
+    "경안동",
+    "쌍령동",
+    "송정동",
+    "탄벌동",
+    "역동",
+    "목현동",
+    "신현동",
+  ],
+  [
+    "Gonjiam-eup",
+    "Chowol-eup",
+    "Docheok-myeon",
+    "Toechon-myeon",
+    "Opo-eup",
+    "Gyeongan-dong",
+    "Ssangnyeong-dong",
+    "Songjeong-dong",
+    "Tanbeol-dong",
+    "Yeok-dong",
+    "Mokhyeon-dong",
+    "Sinhyeon-dong",
+  ],
+);
+export const MANAGER = {
+  name: tr("이수민", "Lee Su-min", "อี ซูมิน"),
+  role: tr("운영 매니저", "Operations manager", "ผู้จัดการฝ่ายปฏิบัติการ"),
+};
