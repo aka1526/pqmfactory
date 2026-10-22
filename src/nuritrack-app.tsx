@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { LANG, tr } from "@/lib/i18n";
 import { showMachineInWorld } from "@/scene/factory/factory-site";
+import { syncLayoutFromServer } from "@/factory/store";
 import { Scene } from "@/scene/scene";
 import { useEnv } from "@/store/env-store";
 import { useUi } from "@/store/ui-store";
@@ -15,6 +16,8 @@ import { Timeline } from "@/ui/timeline";
 import { Toast, Toolbar } from "@/ui/toolbar";
 export function App() {
   useEffect(() => {
+    // the control room shows the same plant the editor saved: pull the SQLite layout once
+    void syncLayoutFromServer();
     document.documentElement.lang = LANG;
     document.title = tr(
       "PQM : 생산 관제",

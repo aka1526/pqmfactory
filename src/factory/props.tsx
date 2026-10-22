@@ -1,9 +1,21 @@
-import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
-import type { Group } from "three";
-import { partGeometry, partMaterial, type Part, type PartTag } from "@/factory/parts";
-import { useFactory } from "@/factory/store";
-import { LUNCH_END_MIN, LUNCH_START_MIN, minutesOfDay } from "@/lib/worktime";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useContext, useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  Line,
+  LineDashedMaterial,
+  Vector3,
+  type Group,
+  type Material,
+} from "three";
+import { partGeometry, partMaterial, propParts, type Part, type PartTag } from "@/factory/parts";
+import { claimMover, moveMover, releaseMover } from "@/factory/traffic";
+import { snap, useFactory, type FactoryItem } from "@/factory/store";
+import { LAND } from "@/factory/catalog";
+import { doorWorld } from "@/factory/doors";
+import { Editable } from "@/factory/editable";
+import { EVENING_END_MIN, EVENING_START_MIN, isEveningBreak, LUNCH_END_MIN, LUNCH_START_MIN, minutesOfDay } from "@/lib/worktime";
 
 function PartMesh({ part, offset }: { part: Part; offset?: [number, number, number] }) {
   const p = offset
@@ -41,6 +53,26 @@ export function seedOf(id: string, salt = 0) {
 const TAGS: PartTag[] = ["legL", "legR", "armL", "armR", "head", "body"];
 const WALK_RANGE = 2.6; // metres to either side of where the figure was placed
 const WALK_SPEED = 1.05; // metres per second
+
+/** Publish this figure's world position to the door-traffic registry while it moves. */
+function useTrafficPublisher() {
+  const mover = useRef(0);
+  const tmp = useRef(new Vector3());
+  const moving = useRef(false);
+  useEffect(() => {
+    mover.current = claimMover();
+    return () => releaseMover(mover.current);
+  }, []);
+  return (g: Group, isMoving: boolean, r = 0.45) => {
+    if (isMoving) {
+      g.getWorldPosition(tmp.current);
+      moveMover(mover.current, tmp.current.x, tmp.current.z, r);
+    } else if (moving.current) {
+      releaseMover(mover.current);
+    }
+    moving.current = isMoving;
+  };
+}
 
 type Walk = { x: number; target: number; wait: number; facing: number; stride: number };
 
@@ -116,6 +148,7 @@ export function LivingParts({
   const { fixed, limbs } = useFigureLimbs(parts);
   const phase = useMemo(() => seedOf(id) * Math.PI * 2, [id]);
   const walk = useRef<Walk>({ x: 0, target: 0, wait: seedOf(id, 7) * 3, facing: 0, stride: 0 });
+  const publish = useTrafficPublisher();
 
   useFrame(({ clock }, dt) => {
     const g = root.current;
@@ -132,11 +165,13 @@ export function LivingParts({
     const t = clock.elapsedTime + phase;
     const step = Math.min(dt, 0.1);
 
-    // 12:00-13:00 lunch: walk to the canteen, stand and chat there, then back to the own spot
+    // 12:00-13:00 lunch and 17:00-20:00 evening break: walk to the canteen, stand and chat there
     if (lunchAt && on) {
       const mins = minutesOfDay(new Date());
       const st = seedOf(id, 5) * 6; // staggered start so the crowd trickles in
-      const away = mins >= LUNCH_START_MIN + st && mins < LUNCH_END_MIN + st;
+      const away =
+        (mins >= LUNCH_START_MIN + st && mins < LUNCH_END_MIN + st) ||
+        (mins >= EVENING_START_MIN + st && mins < EVENING_END_MIN + st);
       const target = away ? lunchAt : ([0, 0] as [number, number]);
       const dx = target[0] - g.position.x;
       const dz = target[1] - g.position.z;
@@ -154,10 +189,12 @@ export function LivingParts({
         pose("armL", -swing * 0.45);
         pose("armR", swing * 0.45);
         pose("head", 0, 0, 0);
+        publish(g, true);
         return;
       }
       if (away) {
         // arrived in the canteen: standing with a tray, chatting and looking around
+        publish(g, false);
         g.position.y = 0;
         pose("legL", 0);
         pose("legR", 0);
@@ -176,6 +213,7 @@ export function LivingParts({
       pose("head", 0.25 + Math.sin(t * 0.8) * 0.08 * k, Math.sin(t * 0.5) * 0.25 * k, 0);
       g.position.x = Math.sin(t * 0.6) * 0.12 * k;
       g.rotation.x = 0.08;
+      publish(g, false);
       return;
     }
 
@@ -185,7 +223,8 @@ export function LivingParts({
       pose("armL", Math.sin(t * 9) * 0.05 * k, 0, 0);
       pose("armR", Math.sin(t * 9 + 1.7) * 0.05 * k, 0, 0);
       pose("head", Math.sin(t * 0.9) * 0.06 * k, Math.sin(t * 0.37) * 0.35 * k, 0);
-      pose("body", Math.sin(t * 0.6) * 0.03 * k, 0, 0);
+      g.position.y = 0;
+      publish(g, false);
       return;
     }
 
@@ -211,6 +250,7 @@ export function LivingParts({
 
     g.position.x = w.x;
     g.rotation.y = w.facing;
+    publish(g, moving);
     if (moving) {
       const swing = Math.sin(w.stride);
       g.position.y = Math.abs(Math.cos(w.stride)) * 0.03;
@@ -252,6 +292,275 @@ export type PatrolStop = {
 
 const PATROL_SPEED = 1.15; // metres per second
 
+const FORKLIFT_SPEED = 1.35; // metres per second
+
+const FORKLIFT_TURN = 2.8; // radians per second while pivoting at a waypoint
+
+const ROUTE_SNAP = 0.25; // metres
+
+/** Waypoint currently being dragged: the ray is cut with the horizontal plane the dot sits on. */
+type DotDrag = {
+  id: string;
+  index: number;
+  planeY: number;
+  offX: number;
+  offZ: number;
+  before: FactoryItem[];
+  moved: boolean;
+};
+
+let dotDrag: DotDrag | null = null;
+
+/** Dashed guide line through the waypoints plus a draggable marker dot on each point. */
+function RouteGuide({
+  legs,
+  onDotDown,
+  onDotMove,
+  onDotUp,
+}: {
+  legs: { x: number; z: number }[];
+  onDotDown: (index: number, e: ThreeEvent<PointerEvent>) => void;
+  onDotMove: (index: number, e: ThreeEvent<PointerEvent>) => void;
+  onDotUp: (index: number, e: ThreeEvent<PointerEvent>) => void;
+}) {
+  const line = useMemo(() => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new Float32BufferAttribute(legs.flatMap((p) => [p.x, 0.06, p.z]), 3),
+    );
+        const material = new LineDashedMaterial({
+          color: "#F2B92B",
+          dashSize: 0.45,
+          gapSize: 0.3,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          depthTest: false,
+        });
+        const l = new Line(geometry, material);
+        l.computeLineDistances();
+        // draw over everything: the route must stay readable even where it passes under rooms
+        l.renderOrder = 999;
+    return l;
+  }, [legs]);
+  useEffect(() => {
+    return () => {
+      line.geometry.dispose();
+      (line.material as Material).dispose();
+    };
+  }, [line]);
+  return (
+    <>
+      <primitive object={line} />
+      {legs.map((p, i) => (
+        <mesh
+          key={i}
+          position={[p.x, 0.06, p.z]}
+          rotation-x={-Math.PI / 2}
+          renderOrder={5}
+          onPointerDown={(e) => onDotDown(i, e)}
+          onPointerMove={(e) => onDotMove(i, e)}
+          onPointerUp={(e) => onDotUp(i, e)}
+          onPointerCancel={(e) => onDotUp(i, e)}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = "grab";
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = "auto";
+          }}
+        >
+          <circleGeometry args={[0.3, 16]} />
+          <meshBasicMaterial color="#F2B92B" transparent opacity={0.85} depthWrite={false} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+/**
+ * A forklift that shuttles back and forth along the line through the waypoints saved on its item:
+ * it pivots on the spot at each point so every leg stays a straight line, honking through door
+ * openings so they open for it. Without a route (or with animation off) it just sits parked.
+ */
+export function ForkliftVehicle({
+  x,
+  z,
+  rot,
+  route,
+  w,
+  d,
+  id,
+}: {
+  x: number;
+  z: number;
+  rot: number;
+  route?: { x: number; z: number }[];
+  w: number;
+  d: number;
+  id: string;
+}) {
+  const parts = useMemo(() => propParts("forklift", w, d), [w, d]);
+  const veh = useRef<Group>(null);
+  const publish = useTrafficPublisher();
+  const drive = useRef({ started: false, leg: 0, dir: 1, x: 0, z: 0, facing: 0, wait: 0, turning: true, stride: 0 });
+  // waypoints converted into the item's local frame (the vehicle group sits inside the item group)
+  const legs = useMemo(() => {
+    const turn = ((Math.round(rot) % 4) + 4) % 4;
+    const cos = turn === 2 ? -1 : turn % 2 === 1 ? 0 : 1;
+    const sin = turn === 1 ? 1 : turn === 3 ? -1 : 0;
+    return (route ?? []).map((p) => ({
+      x: (p.x - x) * cos - (p.z - z) * sin,
+      z: (p.x - x) * sin + (p.z - z) * cos,
+    }));
+  }, [route, x, z, rot]);
+
+  // the dashed guide with its dots is an editor tool: read-only viewers see only the vehicle
+  const editable = useContext(Editable);
+
+  const controls = useThree((s) => s.controls) as any;
+
+  const onDotDown = (index: number, e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0 || dotDrag) return;
+    e.stopPropagation();
+    // capture the pointer so the drag keeps running even off the small dot
+    (e.target as any).setPointerCapture(e.pointerId);
+    const s = useFactory.getState();
+    const [wx, wz] = doorWorld(x, z, rot, legs[index].x, legs[index].z);
+    dotDrag = {
+      id,
+      index,
+      planeY: e.point.y,
+      offX: e.point.x - wx,
+      offZ: e.point.z - wz,
+      before: s.items,
+      moved: false,
+    };
+    s.select(id);
+    if (controls) controls.enabled = false;
+    document.body.style.cursor = "grabbing";
+  };
+
+  const onDotMove = (index: number, e: ThreeEvent<PointerEvent>) => {
+    const d = dotDrag;
+    if (!d || d.id !== id || d.index !== index) return;
+    e.stopPropagation();
+    // intersect the pointer ray with the horizontal plane the dot was picked on
+    const t = (d.planeY - e.ray.origin.y) / e.ray.direction.y;
+    if (!Number.isFinite(t) || t < 0) return;
+    const wx = snap(e.ray.origin.x + e.ray.direction.x * t - d.offX, ROUTE_SNAP);
+    const wz = snap(e.ray.origin.z + e.ray.direction.z * t - d.offZ, ROUTE_SNAP);
+    const cx = Math.max(-LAND.w / 2, Math.min(LAND.w / 2, wx));
+    const cz = Math.max(-LAND.d / 2, Math.min(LAND.d / 2, wz));
+    d.moved = true;
+    useFactory.getState().patchRouteLive(d.id, d.index, cx, cz);
+  };
+
+  const onDotUp = (_index: number, e: ThreeEvent<PointerEvent>) => {
+    const d = dotDrag;
+    if (!d) return;
+    e.stopPropagation();
+    dotDrag = null;
+    document.body.style.cursor = "auto";
+    if (controls) controls.enabled = true;
+    // one undo step per drag, like moving an item
+    if (d.id === id && d.moved) useFactory.getState().commit(d.before);
+  };
+
+  useFrame((_, dt) => {
+    const g = veh.current;
+    if (!g) return;
+    const on = useFactory.getState().animate;
+    const step = Math.min(dt, 0.1);
+    const st = drive.current;
+    if (!on || legs.length < 2) {
+      st.started = false;
+      g.position.set(0, 0, 0);
+      g.rotation.y = 0;
+      publish(g, false, 1.35);
+      return;
+    }
+    if (!st.started) {
+      // start from the first waypoint so the whole run stays on the dashed guide line
+      st.started = true;
+      st.x = legs[0].x;
+      st.z = legs[0].z;
+      st.leg = 1;
+      st.dir = 1;
+      st.facing = 0;
+      st.turning = true;
+      st.wait = 0.5;
+      st.stride = 0;
+    }
+    if (st.leg >= legs.length) {
+      st.leg = 0;
+      st.dir = 1;
+      st.turning = true;
+    }
+    // 17:00-20:00 evening break: the forklift parks where it stands until the shift resumes
+    if (isEveningBreak(new Date())) {
+      g.position.set(st.x, 0, st.z);
+      g.rotation.y = st.facing;
+      publish(g, false, 1.35);
+      return;
+    }
+    const tgt = legs[st.leg];
+    let moving = false;
+    if (st.wait > 0) {
+      // brief pause at each stop, as if picking up a pallet
+      st.wait -= step;
+    } else {
+      const heading = Math.atan2(-(tgt.z - st.z), tgt.x - st.x);
+      if (st.turning) {
+        // pivot on the spot until facing the waypoint, so the next leg stays on the line
+        const diff = turnTo(st.facing, heading);
+        const max = FORKLIFT_TURN * step;
+        if (Math.abs(diff) <= max) {
+          st.facing = heading;
+          st.turning = false;
+        } else {
+          st.facing += Math.sign(diff) * max;
+        }
+      } else {
+        const dist0 = Math.hypot(tgt.x - st.x, tgt.z - st.z);
+        const spd = Math.min(FORKLIFT_SPEED * step, dist0);
+        // drive exactly along the facing: the vehicle never drifts off the line between points
+        st.x += Math.cos(st.facing) * spd;
+        st.z += -Math.sin(st.facing) * spd;
+        const dist = dist0 - spd;
+        st.stride += step * 9;
+        moving = true;
+        if (dist < 0.02) {
+          // reached the waypoint: reverse the shuttle at the ends of the line
+          st.x = tgt.x;
+          st.z = tgt.z;
+          if (st.leg === legs.length - 1) st.dir = -1;
+          else if (st.leg === 0) st.dir = 1;
+          st.leg += st.dir;
+          st.turning = true;
+          st.wait = 0.6 + seedOf(id, st.leg * 13 + 3) * 1.4;
+          moving = false;
+        }
+      }
+    }
+    g.position.set(st.x, moving ? Math.abs(Math.cos(st.stride)) * 0.02 : 0, st.z);
+    g.rotation.y = st.facing;
+    publish(g, moving, 1.35);
+  });
+
+  return (
+    <>
+      {editable && legs.length >= 2 && (
+        <RouteGuide legs={legs} onDotDown={onDotDown} onDotMove={onDotMove} onDotUp={onDotUp} />
+      )}
+      <group ref={veh}>
+        <Parts parts={parts} />
+      </group>
+    </>
+  );
+}
+
 /** Shortest signed turn from angle a to angle b, wrapped to [-π, π]. */
 function turnTo(a: number, b: number) {
   let d = (b - a) % (Math.PI * 2);
@@ -280,10 +589,13 @@ export function PatrollingParts({
   parts,
   stops,
   id,
+  onArrive,
 }: {
   parts: Part[];
   stops: PatrolStop[];
   id: string;
+  /** Called whenever the figure reaches a stop it was walking to (used by the walking mechanics). */
+  onArrive?: () => void;
 }) {
   const root = useRef<Group>(null);
   const joints = useRef<JointRefs>({});
@@ -299,6 +611,7 @@ export function PatrollingParts({
     z: route[0].z,
     visits: 0,
   });
+  const publish = useTrafficPublisher();
 
   // layout edits change the route: snap the figure onto the new circuit instead of walking there
   useEffect(() => {
@@ -361,10 +674,13 @@ export function PatrollingParts({
         }
       } else if (dist < 0.06) {
         // arrived: face the stop's yaw, hold for a while, then head to the next stop
+        const last = p.leg % route.length === route.length - 1;
         p.leg += 1;
         if (stop.inspect) p.visits += 1;
         p.facing = stop.yaw;
         p.wait = stop.wait ?? 1 + seedOf(id, p.leg * 31 + 7) * 2.2;
+        // only the final stop of the route counts as the destination (e.g. the broken machine)
+        if (last) onArrive?.();
       } else {
         // walk toward the stop, turning smoothly and swinging the limbs
         const spd = Math.min(PATROL_SPEED * step, dist);
@@ -381,6 +697,7 @@ export function PatrollingParts({
     g.position.y = moving ? Math.abs(Math.cos(p.stride)) * 0.03 : 0;
     g.rotation.x = inspecting ? 0.09 : 0;
     g.rotation.y = p.facing;
+    publish(g, moving);
     if (moving) {
       const swing = Math.sin(p.stride);
       pose("legL", swing * 0.55);

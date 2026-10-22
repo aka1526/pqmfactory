@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { MachineCard } from "@/factory/production";
 import { FactoryViewer } from "@/factory/scene";
-import { useFactory, type FactoryItem, type Shift } from "@/factory/store";
+import { useFactory, syncLayoutFromServer, type FactoryItem, type Shift } from "@/factory/store";
 import { LANG, LANG_LABELS, LANGS, setLang, tr } from "@/lib/i18n";
 import { CncKpi, FactoryCard } from "@/ui/cnc-cards";
 import { CncMonitor } from "@/ui/cnc-monitor";
@@ -159,6 +159,7 @@ function Details() {
  */
 export function PqmApp() {
   useEffect(() => {
+    void syncLayoutFromServer();
     document.documentElement.lang = LANG;
     document.documentElement.dataset.theme = "day";
     document.title = tr("PQM · PQM 공장 모니터", "PQM · PQM Factory Monitor", "PQM · Monitor โรงงาน PQM");

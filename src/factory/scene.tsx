@@ -1,6 +1,6 @@
 import { MapControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   BoxGeometry,
   CanvasTexture,
@@ -18,6 +18,7 @@ import {
   type Mesh,
 } from "three";
 import {
+  isFlatArea,
   isMachineKind,
   isMultiStorey,
   isSiteProp,
@@ -28,12 +29,15 @@ import {
   type MachineKind,
   type StructureKind,
 } from "@/factory/catalog";
+import { AreaSign } from "@/factory/area-sign";
 import { CompanySign } from "@/factory/company-sign";
-import { useFaults, useFaultTicker } from "@/factory/faults";
+import { AutoDoor, AutoRollDoor, AutoSlideDoor, HallDoor, RoomSlider, doorWorld } from "@/factory/doors";
+import { Editable } from "@/factory/editable";
+import { useFaults, useFaultTicker, type RepairTicket } from "@/factory/faults";
 import { machineGeometry } from "@/factory/machine-geometry";
 import { FLOOR_H, OfficeBlock } from "@/factory/office-block";
-import { operatorGeometry, propParts, SHOULDERS } from "@/factory/parts";
-import { LivingParts, Parts, PatrollingParts, seedOf, type PatrolStop } from "@/factory/props";
+import { cutRun, operatorGeometry, propParts, SHOULDERS, type Part, type WallGap, type WallGaps } from "@/factory/parts";
+import { LivingParts, ForkliftVehicle, Parts, PatrollingParts, seedOf, type PatrolStop } from "@/factory/props";
 import { useNow } from "@/factory/production";
 import {
   clampToLand,
@@ -48,7 +52,7 @@ import {
   type Shift,
 } from "@/factory/store";
 import { tr } from "@/lib/i18n";
-import { isLunchBreak, LUNCH_END_MIN, LUNCH_START_MIN, minutesOfDay } from "@/lib/worktime";
+import { isEveningBreak, isLunchBreak, isPlantBreak, LUNCH_END_MIN, LUNCH_START_MIN, minutesOfDay } from "@/lib/worktime";
 import { Html } from "@/three/html";
 
 const GROUND = new Plane(new Vector3(0, 1, 0), 0);
@@ -68,13 +72,29 @@ type Drag = {
   /** Machines standing inside a dragged hall move with it. */
   riders: { id: string; x: number; z: number }[];
   moved: boolean;
+  /** Screen position where the press began, to tell a click from a drag. */
+  sx: number;
+  sy: number;
 };
 let drag: Drag | null = null;
+/** The piece the pointer went down on, and whether it was already selected at that moment:
+ *  a plain second click on it drops the selection, a first click keeps it. */
+let press: { id: string; wasSelected: boolean } | null = null;
+
+/** Rubber-band marquee: the screen rectangle drawn on bare ground to select many items at once. */
+const band = { on: false, sx: 0, sy: 0, x: 0, y: 0 };
+let bandEl: HTMLDivElement | null = null;
+const bandPaint = () => {
+  if (!bandEl) return;
+  const x = Math.min(band.sx, band.x);
+  const y = Math.min(band.sy, band.y);
+  bandEl.style.left = `${x}px`;
+  bandEl.style.top = `${y}px`;
+  bandEl.style.width = `${Math.abs(band.x - band.sx)}px`;
+  bandEl.style.height = `${Math.abs(band.y - band.sy)}px`;
+};
 
 const groundPoint = (e: ThreeEvent<PointerEvent | MouseEvent>) => e.ray.intersectPlane(GROUND, hit);
-
-/** False when the plant is only being shown (inside the logistics world), true in the editor. */
-const Editable = createContext(true);
 
 function useItemHandlers() {
   const controls = useThree((s) => s.controls) as any;
@@ -87,24 +107,55 @@ function useItemHandlers() {
         const p = groundPoint(e);
         if (!item || !p) return;
         e.stopPropagation();
-        s.select(id);
+        press = { id, wasSelected: s.selectedId === id };
+        // a piece that is part of a multi-selection drags the whole selection with it
+        const group = s.selectedIds.includes(id) ? s.selectedIds : null;
+        if (!group) s.select(id);
         const riders: Drag["riders"] = [];
+        const seen = new Set<string>([id]);
+        if (group)
+          for (const gid of group) {
+            if (seen.has(gid)) continue;
+            const m = s.items.find((i) => i.id === gid);
+            if (m) {
+              riders.push({ id: m.id, x: m.x, z: m.z });
+              seen.add(gid);
+            }
+          }
         if (item.kind === "hall") {
           const [w, d] = footprint(item);
           for (const m of s.items)
             if (
+              !seen.has(m.id) &&
               (isMachineKind(m.kind) || m.kind === "room" || isSiteProp(m.kind)) &&
               Math.abs(m.x - item.x) <= w / 2 &&
               Math.abs(m.z - item.z) <= d / 2
-            )
+            ) {
               riders.push({ id: m.id, x: m.x, z: m.z });
+              seen.add(m.id);
+            }
         }
-        drag = { id, ox: p.x - item.x, oz: p.z - item.z, before: s.items, start: item, riders, moved: false };
+        drag = {
+          id,
+          ox: p.x - item.x,
+          oz: p.z - item.z,
+          before: s.items,
+          start: item,
+          riders,
+          moved: false,
+          sx: e.nativeEvent.clientX,
+          sy: e.nativeEvent.clientY,
+        };
         if (controls) controls.enabled = false;
       },
-      click: (e: ThreeEvent<MouseEvent>) => {
+      click: (e: ThreeEvent<MouseEvent>, id?: string) => {
         // While placing, let the click fall through to the ground so the new item lands here.
-        if (!useFactory.getState().placing) e.stopPropagation();
+        const s = useFactory.getState();
+        if (s.placing) return;
+        // A second plain click on the piece that was already selected when this press began
+        // falls through to the ground, which clears the selection: that is how you get off it.
+        if (id && press && press.id === id && press.wasSelected) return;
+        e.stopPropagation();
       },
     }),
     [controls],
@@ -113,20 +164,72 @@ function useItemHandlers() {
 
 function Ground() {
   const controls = useThree((s) => s.controls) as any;
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  const groundColor = useFactory((s) => s.groundColor);
   useEffect(() => {
-    const up = () => {
-      if (!drag) return;
-      if (drag.moved) useFactory.getState().commit(drag.before);
-      drag = null;
+    // pick every item whose centre falls inside the finished rubber band
+    const finish = () => {
+      if (band.on) {
+        band.on = false;
+        if (bandEl) bandEl.style.display = "none";
+        const wide = Math.abs(band.x - band.sx) > 6 || Math.abs(band.y - band.sy) > 6;
+        if (wide) {
+          const s = useFactory.getState();
+          const rect = gl.domElement.getBoundingClientRect();
+          const x0 = Math.min(band.sx, band.x);
+          const x1 = Math.max(band.sx, band.x);
+          const y0 = Math.min(band.sy, band.y);
+          const y1 = Math.max(band.sy, band.y);
+          const v = new Vector3();
+          const ids: string[] = [];
+          for (const it of s.items) {
+            v.set(it.x, 1, it.z).project(camera);
+            if (v.z > 1) continue; // behind the camera
+            const px = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+            const py = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+            if (px >= x0 && px <= x1 && py >= y0 && py <= y1) ids.push(it.id);
+          }
+          if (ids.length) s.selectMany(ids);
+        }
+      }
+      if (drag) {
+        if (drag.moved) useFactory.getState().commit(drag.before);
+        drag = null;
+      }
+      // always give the camera back, even if the press was never registered as a drag
       if (controls) controls.enabled = true;
     };
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-    return () => {
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
+    const onMove = (e: PointerEvent) => {
+      if (!band.on) return;
+      band.x = e.clientX;
+      band.y = e.clientY;
+      bandPaint();
     };
-  }, [controls]);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("blur", finish);
+    return () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("blur", finish);
+    };
+  }, [controls, camera, gl]);
+
+  // press on bare ground: start a rubber band to select many items in one go
+  const down = (e: ThreeEvent<PointerEvent>) => {
+    const s = useFactory.getState();
+    if (drag || s.placing || e.button !== 0) return;
+    band.on = true;
+    band.sx = band.x = e.nativeEvent.clientX;
+    band.sy = band.y = e.nativeEvent.clientY;
+    bandPaint();
+    if (bandEl) bandEl.style.display = "block";
+    s.select(null);
+    if (controls) controls.enabled = false;
+  };
 
   const move = (e: ThreeEvent<PointerEvent>) => {
     const p = groundPoint(e);
@@ -135,6 +238,8 @@ function Ground() {
     pointer.z = p.z;
     pointer.valid = true;
     if (!drag) return;
+    // ignore pointer trembling so a plain click never nudges the piece or writes history
+    if (Math.hypot(e.nativeEvent.clientX - drag.sx, e.nativeEvent.clientY - drag.sy) < 4) return;
     const s = useFactory.getState();
     const step = snapFor(drag.start.kind);
     const next = clampToLand({ ...drag.start, x: snap(p.x - drag.ox, step), z: snap(p.z - drag.oz, step) });
@@ -163,12 +268,13 @@ function Ground() {
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position-y={-0.02}>
         <planeGeometry args={[LAND.w, LAND.d]} />
-        <meshStandardMaterial color="#E9ECF3" roughness={0.95} />
+        <meshStandardMaterial color={groundColor} roughness={0.95} />
       </mesh>
       <gridHelper args={[Math.max(LAND.w, LAND.d), Math.max(LAND.w, LAND.d) / 10, "#B4BDD0", "#D5DBE8"]} />
       {/* Invisible catcher for pointer moves and clicks anywhere on the ground plane */}
       <mesh
         rotation-x={-Math.PI / 2}
+        onPointerDown={down}
         onPointerMove={move}
         onClick={click}
         onPointerLeave={() => (pointer.valid = false)}
@@ -208,6 +314,9 @@ function Slab({
 
 const CANTEEN_ID = "canteen";
 
+/** The full maintenance crew: nine mechanics, one of whom takes each accepted repair job. */
+const MECHANIC_COUNT = 9;
+
 /** The canteen building, if this layout has one. */
 function useCanteen() {
   return useFactory((s) => s.items.find((i) => i.id === CANTEEN_ID));
@@ -229,10 +338,10 @@ function canteenSeats(item: FactoryItem) {
   const out: { x: number; z: number; yaw: number }[] = [];
   for (const t of canteenTables(w, d))
     out.push(
-      { x: t.x, z: t.z - 0.85, yaw: 0 },
-      { x: t.x, z: t.z + 0.85, yaw: Math.PI },
-      { x: t.x - 1, z: t.z, yaw: Math.PI / 2 },
-      { x: t.x + 1, z: t.z, yaw: -Math.PI / 2 },
+      { x: item.x + t.x, z: item.z + t.z - 0.85, yaw: 0 },
+      { x: item.x + t.x, z: item.z + t.z + 0.85, yaw: Math.PI },
+      { x: item.x + t.x - 1, z: item.z + t.z, yaw: Math.PI / 2 },
+      { x: item.x + t.x + 1, z: item.z + t.z, yaw: -Math.PI / 2 },
     );
   return out;
 }
@@ -246,8 +355,19 @@ function turnTo(a: number, b: number) {
 }
 
 /** The canteen interior: low glazed walls with a sliding door, food and snack counters on the back
- *  wall, drink fridges against the side wall, and a grid of dining tables for the lunch break. */
-function CanteenBuilding({ w, d, showRoof }: { w: number; d: number; showRoof: boolean }) {
+ *  wall, drink fridges against the side wall, and a grid of dining tables for the lunch break.
+ *  Doors and windows placed on its walls cut passages through, like halls and rooms. */
+function CanteenBuilding({
+  w,
+  d,
+  showRoof,
+  cuts,
+}: {
+  w: number;
+  d: number;
+  showRoof: boolean;
+  cuts?: WallGaps;
+}) {
   const h = 2.4;
   const t = 0.3;
   const glass = { c: "#A9CBEE", o: 0.55 };
@@ -255,20 +375,59 @@ function CanteenBuilding({ w, d, showRoof }: { w: number; d: number; showRoof: b
   const doorW = 4.4;
   const seg = (w - doorW) / 2;
   const wallC = "#EDE6DC";
+  // solid wall runs split around the built-in sliding door and any placed doors or windows
+  const walls = useMemo(
+    () => ({
+      back: cutRun(w, h, t, 0, cuts?.back ?? [], "x", -d / 2 + t / 2),
+      front: cutRun(
+        w,
+        h,
+        t,
+        0,
+        [{ a: -doorW / 2, b: doorW / 2, top: h - 0.5 }, ...(cuts?.front ?? [])],
+        "x",
+        d / 2 - t / 2,
+      ),
+      left: cutRun(d, h, t, 0, cuts?.left ?? [], "z", -w / 2 + t / 2),
+      right: cutRun(d, h, t, 0, cuts?.right ?? [], "z", w / 2 - t / 2),
+    }),
+    [w, d, h, t, doorW, cuts],
+  );
+  // window bands skip placed openings too
+  const bands = useMemo(
+    () => ({
+      back: cutRun(w - 2, 0.9, 0.06, 1.0, cuts?.back ?? [], "x", -d / 2 + 0.02),
+      left: cutRun(d - 2, 0.9, 0.06, 1.0, cuts?.left ?? [], "z", -w / 2 + 0.02),
+      right: cutRun(d - 2, 0.9, 0.06, 1.0, cuts?.right ?? [], "z", w / 2 - 0.02),
+    }),
+    [w, d, cuts],
+  );
   return (
     <group>
       <Slab s={[w, 0.12, d]} p={[0, 0.06, 0]} c="#E9DFCE" />
       {/* walls: back, two sides, and a front with a sliding-door opening in the middle */}
-      <Slab s={[w, h, t]} p={[0, h / 2, -d / 2 + t / 2]} c={wallC} />
-      <Slab s={[t, h, d]} p={[-w / 2 + t / 2, h / 2, 0]} c={wallC} />
-      <Slab s={[t, h, d]} p={[w / 2 - t / 2, h / 2, 0]} c={wallC} />
-      <Slab s={[seg, h, t]} p={[-doorW / 2 - seg / 2, h / 2, d / 2 - t / 2]} c={wallC} />
-      <Slab s={[seg, h, t]} p={[doorW / 2 + seg / 2, h / 2, d / 2 - t / 2]} c={wallC} />
-      <Slab s={[doorW, 0.5, t]} p={[0, h - 0.25, d / 2 - t / 2]} c={wallC} />
-      {/* window bands on every wall */}
-      <Slab s={[w - 2, 0.9, 0.06]} p={[0, 1.45, -d / 2 + 0.02]} {...glass} />
-      <Slab s={[0.06, 0.9, d - 2]} p={[-w / 2 + 0.02, 1.45, 0]} {...glass} />
-      <Slab s={[0.06, 0.9, d - 2]} p={[w / 2 - 0.02, 1.45, 0]} {...glass} />
+      {walls.back.map((pc, i) => (
+        <Slab key={`wb${i}`} {...pc} c={wallC} />
+      ))}
+      {walls.left.map((pc, i) => (
+        <Slab key={`wl${i}`} {...pc} c={wallC} />
+      ))}
+      {walls.right.map((pc, i) => (
+        <Slab key={`wr${i}`} {...pc} c={wallC} />
+      ))}
+      {walls.front.map((pc, i) => (
+        <Slab key={`wf${i}`} {...pc} c={wallC} />
+      ))}
+      {/* window bands on every wall, skipping placed openings */}
+      {bands.back.map((pc, i) => (
+        <Slab key={`gb${i}`} {...pc} {...glass} />
+      ))}
+      {bands.left.map((pc, i) => (
+        <Slab key={`gl${i}`} {...pc} {...glass} />
+      ))}
+      {bands.right.map((pc, i) => (
+        <Slab key={`gr${i}`} {...pc} {...glass} />
+      ))}
       <Slab s={[seg - 1, 0.9, 0.06]} p={[-doorW / 2 - seg / 2, 1.45, d / 2 - 0.02]} {...glass} />
       <Slab s={[seg - 1, 0.9, 0.06]} p={[doorW / 2 + seg / 2, 1.45, d / 2 - 0.02]} {...glass} />
       {/* sliding door: top rail, floor guide, and two glass panels with one slid open */}
@@ -342,8 +501,39 @@ function CanteenBuilding({ w, d, showRoof }: { w: number; d: number; showRoof: b
   );
 }
 
+/** Doors, roll-up doors, sliding doors and windows cut passages through the walls they sit on. */
+function wallGaps(items: FactoryItem[], host: FactoryItem, w: number, d: number): WallGaps {
+  const gaps: WallGaps = { back: [], front: [], left: [], right: [] };
+  const t = host.kind === "hall" ? 0.4 : host.kind === "room" ? 0.15 : 0.3;
+  const zs = host.kind === "room" ? d / 2 : d / 2 - t / 2; // |z| of the back/front wall centrelines
+  const xs = host.kind === "room" ? w / 2 : w / 2 - t / 2; // |x| of the side wall centrelines
+  const turn = ((host.rot % 4) + 4) % 4;
+  const cos = turn === 2 ? -1 : turn % 2 === 1 ? 0 : 1;
+  const sin = turn === 1 ? 1 : turn === 3 ? -1 : 0;
+  for (const o of items) {
+    if (o.kind !== "door" && o.kind !== "rollDoor" && o.kind !== "slideDoor" && o.kind !== "window") continue;
+    const spec = STRUCTURES[o.kind];
+    // footprint in the host frame: quarter turns swap width and depth
+    const rel = ((((o.rot - host.rot) % 2) + 2) % 2) === 1;
+    const ow = o.w ?? spec.w;
+    const od = o.d ?? spec.d;
+    const hw = (rel ? od : ow) / 2 + 0.05;
+    const hd = (rel ? ow : od) / 2 + 0.05;
+    const dx = o.x - host.x;
+    const dz = o.z - host.z;
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lz + zs) <= t / 2 + hd) gaps.back.push({ a: lx - hw, b: lx + hw, top: spec.h });
+    if (Math.abs(lz - zs) <= t / 2 + hd) gaps.front.push({ a: lx - hw, b: lx + hw, top: spec.h });
+    if (Math.abs(lx + xs) <= t / 2 + hw) gaps.left.push({ a: lz - hd, b: lz + hd, top: spec.h });
+    if (Math.abs(lx - xs) <= t / 2 + hw) gaps.right.push({ a: lz - hd, b: lz + hd, top: spec.h });
+  }
+  return gaps;
+}
+
 function Structure({ item }: { item: FactoryItem }) {
   const showRoof = useFactory((s) => s.showRoof);
+  const items = useFactory((s) => s.items);
   const h = useItemHandlers();
   const editable = useContext(Editable);
   const kind = item.kind as StructureKind;
@@ -355,8 +545,25 @@ function Structure({ item }: { item: FactoryItem }) {
   const fg = item.id === "room-store";
   const fgSeg = fg ? Math.max(0.3, (w - 6.4) / 3) : 0; // wall piece between/ beside the doorways
   const fgDoor = fg ? -w / 2 + fgSeg + 1.6 : 0; // doorway centre, mirrored to +x for the second one
+  // the finish-goods store's two built-in doorway openings in its front wall
+  const fgFront: WallGap[] = fg
+    ? [
+        { a: -fgDoor - 1.6, b: -fgDoor + 1.6, top: spec.h - 0.2 },
+        { a: fgDoor - 1.6, b: fgDoor + 1.6, top: spec.h - 0.2 },
+      ]
+    : [];
   const site = spec.group === "site";
-  const siteParts = useMemo(() => (site ? propParts(kind, w, d) : []), [site, kind, w, d]);
+  // flat ground areas stack: each layer lifts the pad 2 cm so the higher one draws on top
+  const lift = isFlatArea(kind) ? (item.layer ?? 0) * 0.02 : 0;
+  // halls, rooms, wall pieces and the canteen get passages cut where doors sit on their walls
+  const cuts = useMemo(
+    () =>
+      kind === "hall" || kind === "room" || /^wall[1-4]$/.test(kind) || item.id === CANTEEN_ID
+        ? wallGaps(items, item, w, d)
+        : null,
+    [items, item, w, d, kind],
+  );
+  const siteParts = useMemo(() => (site ? propParts(kind, w, d, cuts ?? undefined) : []), [site, kind, w, d, cuts]);
   // Offices and buildings grow with their storey count; the sign adds a little on top.
   const height = isMultiStorey(kind) ? floorsOf(item) * FLOOR_H + 3 : spec.h;
   const stripes = useMemo(() => {
@@ -374,14 +581,24 @@ function Structure({ item }: { item: FactoryItem }) {
 
   return (
     <group
-      position={[item.x, 0, item.z]}
+      position={[item.x, lift, item.z]}
       rotation-y={(item.rot * Math.PI) / 2}
       onPointerDown={editable ? (e) => h.down(e, item.id) : undefined}
-      onClick={editable ? h.click : undefined}
+      onClick={editable ? (e) => h.click(e, item.id) : undefined}
     >
       {site ? (
         kind === "companysign" ? (
           <CompanySign w={w} d={d} />
+        ) : kind === "areaSign" ? (
+          <AreaSign w={w} name={item.name} />
+        ) : kind === "door" ? (
+          <AutoDoor wx={item.x} wz={item.z} />
+        ) : kind === "slideDoor" ? (
+          <AutoSlideDoor wx={item.x} wz={item.z} w={w} />
+        ) : kind === "rollDoor" ? (
+          <AutoRollDoor wx={item.x} wz={item.z} w={w} />
+        ) : kind === "forklift" ? (
+          <ForkliftVehicle x={item.x} z={item.z} rot={item.rot} route={item.route} w={w} d={d} id={item.id} />
         ) : spec.section === "people" ? (
           <LivingParts parts={siteParts} mode={kind === "deskworker" ? "sit" : "walk"} id={item.id} lunchAt={lunchAt} />
         ) : (
@@ -401,55 +618,50 @@ function Structure({ item }: { item: FactoryItem }) {
         <>
           {/* Indoor area: tinted floor with low partitions, sits on top of the hall floor */}
           <Slab s={[w, 0.06, d]} p={[0, 0.14, 0]} c={spec.color} />
-          <Slab s={[w, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, -d / 2]} c={spec.roof} />
-          {fg ? (
-            <>
-              {/* front wall in three pieces, with a two-panel sliding door in each opening */}
-              <Slab s={[fgSeg, spec.h, 0.15]} p={[-w / 2 + fgSeg / 2, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
-              <Slab s={[fgSeg, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
-              <Slab s={[fgSeg, spec.h, 0.15]} p={[w / 2 - fgSeg / 2, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
-              {[-fgDoor, fgDoor].map((dx) => (
-                <group key={dx}>
-                  <Slab s={[3.2, 0.3, 0.15]} p={[dx, spec.h - 0.05, d / 2]} c={spec.roof} />
-                  <Slab s={[1.55, spec.h - 0.45, 0.08]} p={[dx - 0.8, (spec.h - 0.45) / 2 + 0.1, d / 2 - 0.12]} c="#4A5361" />
-                  <Slab s={[1.55, spec.h - 0.45, 0.08]} p={[dx + 0.8, (spec.h - 0.45) / 2 + 0.1, d / 2 + 0.12]} c="#4A5361" />
-                  <Slab s={[0.3, 0.06, 0.1]} p={[dx - 1.45, 0.75, d / 2 - 0.17]} c="#F08A24" />
-                  <Slab s={[0.3, 0.06, 0.1]} p={[dx + 1.45, 0.75, d / 2 + 0.17]} c="#F08A24" />
-                </group>
-              ))}
-            </>
-          ) : (
-            <Slab s={[w, spec.h, 0.15]} p={[0, spec.h / 2 + 0.1, d / 2]} c={spec.roof} />
-          )}
-          <Slab s={[0.15, spec.h, d]} p={[-w / 2, spec.h / 2 + 0.1, 0]} c={spec.roof} />
-          <Slab s={[0.15, spec.h, d]} p={[w / 2, spec.h / 2 + 0.1, 0]} c={spec.roof} />
+          {cutRun(w, spec.h, 0.15, 0.1, cuts?.back ?? [], "x", -d / 2).map((pc, i) => (
+            <Slab key={`b${i}`} {...pc} c={spec.roof} />
+          ))}
+          {cutRun(w, spec.h, 0.15, 0.1, [...fgFront, ...(cuts?.front ?? [])], "x", d / 2).map((pc, i) => (
+            <Slab key={`f${i}`} {...pc} c={spec.roof} />
+          ))}
+          {fg &&
+            [-fgDoor, fgDoor].map((dx) => {
+              const [wx, wz] = doorWorld(item.x, item.z, item.rot, dx, d / 2);
+              return <RoomSlider key={dx} wx={wx} wz={wz} dx={dx} d={d} h={spec.h} />;
+            })}
+          {cutRun(d, spec.h, 0.15, 0.1, cuts?.left ?? [], "z", -w / 2).map((pc, i) => (
+            <Slab key={`l${i}`} {...pc} c={spec.roof} />
+          ))}
+          {cutRun(d, spec.h, 0.15, 0.1, cuts?.right ?? [], "z", w / 2).map((pc, i) => (
+            <Slab key={`r${i}`} {...pc} c={spec.roof} />
+          ))}
         </>
       ) : kind === "hall" ? (
         <>
-          {/* Single storey: floor, four walls, and a roof that can be lifted off to see the machines */}
+          {/* Single storey: floor, four walls with door gaps, and a roof that can be lifted off to see the machines */}
           <Slab s={[w, 0.1, d]} p={[0, 0.05, 0]} c="#F4F6FA" />
-          <Slab s={[w, spec.h, wall]} p={[0, spec.h / 2, -d / 2 + wall / 2]} c={spec.color} />
-          <Slab
-            s={[w, showRoof ? spec.h : 1.2, wall]}
-            p={[0, (showRoof ? spec.h : 1.2) / 2, d / 2 - wall / 2]}
-            c={spec.color}
-          />
-          <Slab s={[wall, spec.h, d]} p={[-w / 2 + wall / 2, spec.h / 2, 0]} c={spec.color} />
-          <Slab
-            s={[wall, showRoof ? spec.h : 1.2, d]}
-            p={[w / 2 - wall / 2, (showRoof ? spec.h : 1.2) / 2, 0]}
-            c={spec.color}
-          />
+          {cutRun(w, spec.h, wall, 0, cuts?.back ?? [], "x", -d / 2 + wall / 2).map((pc, i) => (
+            <Slab key={`b${i}`} {...pc} c={spec.color} />
+          ))}
+          {cutRun(w, showRoof ? spec.h : 1.2, wall, 0, cuts?.front ?? [], "x", d / 2 - wall / 2).map((pc, i) => (
+            <Slab key={`f${i}`} {...pc} c={spec.color} />
+          ))}
+          {cutRun(d, spec.h, wall, 0, cuts?.left ?? [], "z", -w / 2 + wall / 2).map((pc, i) => (
+            <Slab key={`l${i}`} {...pc} c={spec.color} />
+          ))}
+          {cutRun(d, showRoof ? spec.h : 1.2, wall, 0, cuts?.right ?? [], "z", w / 2 - wall / 2).map((pc, i) => (
+            <Slab key={`r${i}`} {...pc} c={spec.color} />
+          ))}
           {showRoof && <Slab s={[w + 1, 0.5, d + 1]} p={[0, spec.h + 0.25, 0]} c={spec.roof} />}
         </>
       ) : kind === "building" && item.id === CANTEEN_ID ? (
-        <CanteenBuilding w={w} d={d} showRoof={showRoof} />
+        <CanteenBuilding w={w} d={d} showRoof={showRoof} cuts={cuts ?? undefined} />
       ) : (
         <OfficeBlock w={w} d={d} floors={floorsOf(item)} roof={spec.roof} name={item.name || spec.label} />
       )}
-      {/* name tags only on buildings and areas; small site objects stay unlabelled */}
-      {!site && editable && (
-        <group position={[0, kind === "parking" ? 1 : height + 3, 0]}>
+      {/* name tags on buildings and areas; a floor pad shows one once it has been named */}
+      {editable && (!site || (kind === "floorPad" && !!item.name)) && (
+        <group position={[0, site ? 2.2 : kind === "parking" ? 1 : height + 3, 0]}>
           <Html center zIndexRange={[12, 0]} style={{ pointerEvents: "none" }}>
             <div className="v-chip tone-blue">
               <i />
@@ -528,7 +740,10 @@ function MachineInstances({ kind, items }: { kind: MachineKind; items: FactoryIt
       }
       onClick={
         editable
-          ? h.click
+          ? (e) => {
+              const it = e.instanceId !== undefined ? items[e.instanceId] : undefined;
+              h.click(e, it?.id);
+            }
           : (e) => {
               // read-only view: a click (not a camera drag) picks the machine and shows its tag
               if (e.delta > 4) return;
@@ -606,9 +821,25 @@ const CREW_SPOTS: [number, number][] = [
   [0.5, -1],
 ];
 
+/** World-space position of a crew spot around a machine, with its local offset and rotation. */
+function crewSpot(machine: FactoryItem, spot: [number, number]) {
+  const spec = MACHINES[machine.kind as MachineKind];
+  const a = (machine.rot * Math.PI) / 2;
+  const lx = spot[0] * (spec.w / 2 + 0.55);
+  const lz = spot[1] * (spec.d / 2 + 0.55);
+  return {
+    a,
+    lx,
+    lz,
+    x: machine.x + Math.sin(a) * lz + Math.cos(a) * lx,
+    z: machine.z + Math.cos(a) * lz - Math.sin(a) * lx,
+  };
+}
+
 /**
- * Broken-down machines: a warning sign floats over each one, and once a technician is assigned a
- * crew of two to four maintenance people gathers round it and works until the repair is done.
+ * Broken-down machines: a warning sign floats over each one, and once a mechanic has accepted the
+ * job he walks over from the maintenance shop, joins the machine, and one to three helpers gather
+ * round it and work until the repair is done.
  */
 function FaultMarkers({ machines }: { machines: FactoryItem[] }) {
   const faults = useFaults((s) => s.open);
@@ -621,8 +852,8 @@ function FaultMarkers({ machines }: { machines: FactoryItem[] }) {
         if (!item) return null;
         const spec = MACHINES[item.kind as MachineKind];
         const repairing = ticket.state === "repairing";
-        // 2 to 4 people, fixed per ticket
-        const crew = repairing ? 2 + (Number(ticket.no.slice(-2)) % 3) : 0;
+        // 1 to 3 helpers, fixed per ticket; the assigned mechanic himself walks over (MaintenanceCrew)
+        const crew = repairing ? 1 + (Number(ticket.no.slice(-2)) % 3) : 0;
         return (
           <group key={ticket.no} position={[item.x, 0, item.z]} rotation-y={(item.rot * Math.PI) / 2}>
             <group position-y={spec.top + 2.6}>
@@ -636,7 +867,7 @@ function FaultMarkers({ machines }: { machines: FactoryItem[] }) {
                 </div>
               </Html>
             </group>
-            {CREW_SPOTS.slice(0, crew).map(([fx, fz], i) => {
+            {CREW_SPOTS.slice(1, crew + 1).map(([fx, fz], i) => {
               const x = fx * (spec.w / 2 + 0.55);
               const z = fz * (spec.d / 2 + 0.55);
               return (
@@ -649,6 +880,581 @@ function FaultMarkers({ machines }: { machines: FactoryItem[] }) {
           </group>
         );
       })}
+    </>
+  );
+}
+
+/**
+ * One of the nine maintenance mechanics. Idle crew members stand down (static mechanic props are
+ * placed by hand instead); once his ticket is accepted he walks to the machine, and when he arrives
+ * the repair starts and he works at the head of the crew until the job is closed.
+ */
+function Mechanic({
+  no,
+  post,
+  job,
+  parts,
+  machines,
+}: {
+  no: number;
+  post: { x: number; z: number; yaw: number };
+  job?: RepairTicket;
+  parts: Part[];
+  machines: Map<string, FactoryItem>;
+}) {
+  const startRepair = useFaults((s) => s.startRepair);
+  const machine = job ? machines.get(job.machineId) : undefined;
+  const spot = useMemo(() => (machine ? crewSpot(machine, CREW_SPOTS[0]) : null), [machine]);
+  const walk = useMemo<PatrolStop[] | null>(
+    () =>
+      machine && spot
+        ? [
+            { x: post.x, z: post.z, yaw: post.yaw },
+            { x: spot.x, z: spot.z, yaw: spot.a + Math.atan2(-spot.lx, -spot.lz), wait: 2 },
+          ]
+        : null,
+    [machine, spot, post.x, post.z, post.yaw],
+  );
+  const onArrive = useCallback(() => {
+    if (machine) startRepair(machine.id);
+  }, [machine, startRepair]);
+  if (!job || !machine || !spot || !walk) {
+    // no standing crowd: idle mechanics stay off the floor until one of them takes a job
+    return null;
+  }
+  if (job.state === "repairing") {
+    return (
+      <group position={[machine.x, 0, machine.z]} rotation-y={spot.a}>
+        <group position={[spot.lx, 0, spot.lz]} rotation-y={Math.atan2(-spot.lx, -spot.lz)}>
+          <LivingParts parts={parts} mode="work" id={`mech-${no}-work`} />
+        </group>
+      </group>
+    );
+  }
+  return <PatrollingParts parts={parts} stops={walk} id={`mech-${no}-walk`} onArrive={onArrive} />;
+}
+
+/** Walled rooms the crew walks within (the kinds wallGaps cuts door passages into). */
+const isWalledRoom = (it: FactoryItem) =>
+  it.kind === "room" || it.kind === "hall" || it.id === CANTEEN_ID;
+
+/** The innermost walled room containing the point, if any. */
+function roomAt(x: number, z: number, items: FactoryItem[]) {
+  let out: FactoryItem | undefined;
+  for (const it of items) {
+    if (!isWalledRoom(it)) continue;
+    if (Math.abs(x - it.x) > (it.w ?? 0) / 2 || Math.abs(z - it.z) > (it.d ?? 0) / 2) continue;
+    if (!out || (it.w ?? 0) * (it.d ?? 0) < (out.w ?? 0) * (out.d ?? 0)) out = it;
+  }
+  return out;
+}
+
+/** Footprint of a flat area in world axes (quarter turns swap width and depth). */
+function walkRect(it: FactoryItem) {
+  const swap = ((it.rot % 2) + 2) % 2 === 1;
+  return { x: it.x, z: it.z, w: (swap ? it.d : it.w) ?? 0, d: (swap ? it.w : it.d) ?? 0 };
+}
+
+/** Every wall line the crew must respect: room perimeters plus free-standing wall pieces. */
+function wallLines(items: FactoryItem[]) {
+  const out: { ax: number; az: number; bx: number; bz: number }[] = [];
+  for (const it of items) {
+    if (isWalledRoom(it)) {
+      const w = (it.w ?? 0) / 2;
+      const d = (it.d ?? 0) / 2;
+      out.push({ ax: it.x - w, az: it.z - d, bx: it.x + w, bz: it.z - d });
+      out.push({ ax: it.x - w, az: it.z + d, bx: it.x + w, bz: it.z + d });
+      out.push({ ax: it.x - w, az: it.z - d, bx: it.x - w, bz: it.z + d });
+      out.push({ ax: it.x + w, az: it.z - d, bx: it.x + w, bz: it.z + d });
+    } else if (/^wall[1-4]$/.test(it.kind)) {
+      const r = walkRect(it);
+      if (r.w >= r.d) out.push({ ax: r.x - r.w / 2, az: r.z, bx: r.x + r.w / 2, bz: r.z });
+      else out.push({ ax: r.x, az: r.z - r.d / 2, bx: r.x, bz: r.z + r.d / 2 });
+    }
+  }
+  return out;
+}
+
+/** Door passages: crossing a wall line is legal only within the span of a door sitting on it. */
+function doorPassages(items: FactoryItem[]) {
+  return items
+    .filter((it) => it.kind === "door" || it.kind === "slideDoor" || it.kind === "rollDoor")
+    .map((it) => {
+      const r = walkRect(it);
+      return { x: it.x, z: it.z, r: Math.max(r.w, r.d) / 2 + 0.7 };
+    });
+}
+
+/** Do the segments properly cross (an endpoint merely touching a line does not count)? */
+function segCross(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  wx: number,
+  wz: number,
+  vx: number,
+  vz: number,
+) {
+  const d1 = (bx - ax) * (wz - az) - (bz - az) * (wx - ax);
+  const d2 = (bx - ax) * (vz - az) - (bz - az) * (vx - ax);
+  const d3 = (vx - wx) * (az - wz) - (vz - wz) * (ax - wx);
+  const d4 = (vx - wx) * (bz - wz) - (vz - wz) * (bx - wx);
+  return d1 * d2 < -1e-9 && d3 * d4 < -1e-9;
+}
+
+/** Intersection point of the two lines carrying the segments. */
+function lineHit(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  wl: { ax: number; az: number; bx: number; bz: number },
+) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const ex = wl.bx - wl.ax;
+  const ez = wl.bz - wl.az;
+  const den = dx * ez - dz * ex;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((wl.ax - ax) * ez - (wl.az - az) * ex) / den;
+  return { x: ax + dx * t, z: az + dz * t };
+}
+
+/** Is the straight hop blocked by a wall (legal through a doorway)? */
+function crossesWall(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  walls: ReturnType<typeof wallLines>,
+  doors: ReturnType<typeof doorPassages>,
+) {
+  for (const wl of walls) {
+    if (!segCross(ax, az, bx, bz, wl.ax, wl.az, wl.bx, wl.bz)) continue;
+    const p = lineHit(ax, az, bx, bz, wl);
+    if (p && doors.some((d) => Math.hypot(d.x - p.x, d.z - p.z) <= d.r)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Does the hop's midpoint ride a walkway lane (used to prefer the green routes)? */
+function onLane(lanes: ReturnType<typeof walkRect>[], ax: number, az: number, bx: number, bz: number) {
+  const mx = (ax + bx) / 2;
+  const mz = (az + bz) / 2;
+  return lanes.some((r) => Math.abs(mx - r.x) <= r.w / 2 + 1 && Math.abs(mz - r.z) <= r.d / 2 + 1);
+}
+
+/** Machine bodies are no-walk zones, padded so the crew clears the housing. */
+function machineRects(items: FactoryItem[]) {
+  const pad = 0.45;
+  return items
+    .filter((it) => isMachineKind(it.kind))
+    .map((it) => {
+      const r = walkRect(it);
+      return {
+        ax: it.x - r.w / 2 - pad,
+        az: it.z - r.d / 2 - pad,
+        bx: it.x + r.w / 2 + pad,
+        bz: it.z + r.d / 2 + pad,
+      };
+    });
+}
+
+const inRect = (px: number, pz: number, r: { ax: number; az: number; bx: number; bz: number }) =>
+  px > r.ax && px < r.bx && pz > r.az && pz < r.bz;
+
+/** Does the segment enter the machine body (corners merely touching the hull do not count)? */
+function crossesRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  r: { ax: number; az: number; bx: number; bz: number },
+) {
+  if (inRect(ax, az, r) || inRect(bx, bz, r)) return true;
+  return (
+    segCross(ax, az, bx, bz, r.ax, r.az, r.bx, r.az) ||
+    segCross(ax, az, bx, bz, r.ax, r.bz, r.bx, r.bz) ||
+    segCross(ax, az, bx, bz, r.ax, r.az, r.ax, r.bz) ||
+    segCross(ax, az, bx, bz, r.bx, r.az, r.bx, r.bz)
+  );
+}
+
+/**
+ * Walk route from the seat to the broken machine: never through a wall (hops that cross a wall
+ * line are only legal at a doorway) and never through a machine body, while hops along the green
+ * walkway lanes cost a lot less, so the crew rides the lanes whenever they help.
+ */
+function crewWalk(origin: { x: number; z: number; yaw: number }, target: PatrolStop, items: FactoryItem[]): PatrolStop[] {
+  const walls = wallLines(items);
+  const doors = doorPassages(items);
+  const lanes = items.filter((i) => i.kind === "walkway").map(walkRect);
+  const bodies = machineRects(items);
+  // graph nodes: the two endpoints, every door passage, walkway centre and machine corner
+  const pts: { x: number; z: number }[] = [
+    { x: origin.x, z: origin.z },
+    { x: target.x, z: target.z },
+  ];
+  for (const d of doors) pts.push({ x: d.x, z: d.z });
+  for (const l of lanes) pts.push({ x: l.x, z: l.z });
+  for (const b of bodies) {
+    pts.push({ x: b.ax, z: b.az }, { x: b.bx, z: b.az }, { x: b.ax, z: b.bz }, { x: b.bx, z: b.bz });
+  }
+  const n = pts.length;
+  const dist = new Array<number>(n).fill(Infinity);
+  const prev = new Array<number>(n).fill(-1);
+  const done = new Array<boolean>(n).fill(false);
+  dist[0] = 0;
+  for (;;) {
+    let u = -1;
+    let du = Infinity;
+    for (let i = 0; i < n; i++)
+      if (!done[i] && dist[i] < du) {
+        u = i;
+        du = dist[i];
+      }
+    if (u < 0 || u === 1) break;
+    done[u] = true;
+    for (let v = 0; v < n; v++) {
+      if (done[v] || v === u) continue;
+      const ax = pts[u].x;
+      const az = pts[u].z;
+      const bx = pts[v].x;
+      const bz = pts[v].z;
+      if (crossesWall(ax, az, bx, bz, walls, doors)) continue;
+      if (bodies.some((b) => crossesRect(ax, az, bx, bz, b))) continue;
+      const w = Math.hypot(ax - bx, az - bz) * (onLane(lanes, ax, az, bx, bz) ? 1 : 2.5);
+      if (du + w < dist[v]) {
+        dist[v] = du + w;
+        prev[v] = u;
+      }
+    }
+  }
+  const stops: PatrolStop[] = [{ x: origin.x, z: origin.z, yaw: origin.yaw, wait: 0.5 }];
+  if (dist[1] < Infinity) {
+    const chain: number[] = [];
+    for (let v = 1; v > 0; v = prev[v]) chain.unshift(v);
+    for (const v of chain) {
+      if (v === 0 || v === 1) continue;
+      stops.push({ x: pts[v].x, z: pts[v].z, yaw: 0, wait: 0.2 });
+    }
+  }
+  stops.push({ x: target.x, z: target.z, yaw: target.yaw, wait: 2 });
+  return stops;
+}
+
+/** A walk polyline with cumulative segment lengths, so progress can be placed by distance along it. */
+type LunchRoute = { pts: { x: number; z: number }[]; cum: number[]; total: number };
+
+/**
+ * Lunch commute from the machine post to a canteen seat: a hop to the nearest green walkway,
+ * the lane-to-lane chain across the connected walkway grid, then a hop to the seat. Hops that
+ * would cross a wall (outside a doorway) or a machine body try the next nearest lane, and with
+ * no usable lane at all the walk falls back to the plain straight line.
+ */
+function lunchRoute(
+  post: { x: number; z: number; ax?: number; az?: number; reach?: number },
+  seat: { x: number; z: number },
+  ctx: {
+    walls: ReturnType<typeof wallLines>;
+    doors: ReturnType<typeof doorPassages>;
+    lanes: ReturnType<typeof walkRect>[];
+    bodies: ReturnType<typeof machineRects>;
+  },
+): LunchRoute {
+  const { walls, doors, lanes, bodies } = ctx;
+  const free = (ax: number, az: number, bx: number, bz: number) =>
+    !crossesWall(ax, az, bx, bz, walls, doors) && !bodies.some((b) => crossesRect(ax, az, bx, bz, b));
+  // a hop may need one doorway (machine cells and the canteen perimeter are walled):
+  // [] = direct hop is free, [p] = walk via doorway p, null = no legal way across
+  const connect = (ax: number, az: number, bx: number, bz: number): { x: number; z: number }[] | null => {
+    if (free(ax, az, bx, bz)) return [];
+    let best: { x: number; z: number } | null = null;
+    let bestDetour = Infinity;
+    for (const d of doors) {
+      if (!free(ax, az, d.x, d.z) || !free(d.x, d.z, bx, bz)) continue;
+      const detour = Math.hypot(ax - d.x, az - d.z) + Math.hypot(d.x - bx, d.z - bz);
+      if (detour < bestDetour) {
+        bestDetour = detour;
+        best = { x: d.x, z: d.z };
+      }
+    }
+    return best ? [best] : null;
+  };
+  const route = (pts: { x: number; z: number }[]): LunchRoute => {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++)
+      cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+    return { pts, cum, total: cum[cum.length - 1] };
+  };
+  const straight = route([post, seat]);
+  if (lanes.length === 0) return straight;
+  // closest point of each lane, nearest first (only the four closest are worth trying)
+  const near = (x: number, z: number) =>
+    lanes
+      .map((r, li) => ({
+        li,
+        x: Math.min(r.x + r.w / 2, Math.max(r.x - r.w / 2, x)),
+        z: Math.min(r.z + r.d / 2, Math.max(r.z - r.d / 2, z)),
+        d: Math.hypot(Math.max(0, Math.abs(x - r.x) - r.w / 2), Math.max(0, Math.abs(z - r.z) - r.d / 2)),
+      }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 4);
+  // dense machine rows can box the stand point in: also try sliding to each end of the front
+  const starts = [
+    post,
+    { x: post.x + (post.ax ?? 0) * (post.reach ?? 0), z: post.z + (post.az ?? 0) * (post.reach ?? 0) },
+    { x: post.x - (post.ax ?? 0) * (post.reach ?? 0), z: post.z - (post.az ?? 0) * (post.reach ?? 0) },
+  ];
+  let entry: (ReturnType<typeof near>)[number] | undefined;
+  let pre: { x: number; z: number }[] = [];
+  let start = post;
+  search: for (const s of starts) {
+    for (const q of near(s.x, s.z)) {
+      const mid = connect(s.x, s.z, q.x, q.z);
+      if (mid) {
+        entry = q;
+        pre = mid;
+        start = s;
+        break search;
+      }
+    }
+  }
+  let exit: (ReturnType<typeof near>)[number] | undefined;
+  let postHop: { x: number; z: number }[] = [];
+  for (const q of near(seat.x, seat.z)) {
+    const mid = connect(q.x, q.z, seat.x, seat.z);
+    if (mid) {
+      exit = q;
+      postHop = mid;
+      break;
+    }
+  }
+  if (!entry || !exit) return straight;
+  // lanes join where their rectangles touch or overlap; breadth-first across the grid
+  const prev = new Map<number, number>([[entry.li, -1]]);
+  const queue = [entry.li];
+  while (queue.length && !prev.has(exit.li)) {
+    const ai = queue.shift()!;
+    const a = lanes[ai];
+    lanes.forEach((b, bi) => {
+      if (prev.has(bi)) return;
+      if (Math.abs(a.x - b.x) > (a.w + b.w) / 2 + 0.05) return;
+      if (Math.abs(a.z - b.z) > (a.d + b.d) / 2 + 0.05) return;
+      prev.set(bi, ai);
+      queue.push(bi);
+    });
+  }
+  if (!prev.has(exit.li)) return straight;
+  const chain: number[] = [];
+  for (let v = exit.li; v >= 0; v = prev.get(v)!) chain.unshift(v);
+  const pts: { x: number; z: number }[] = [start];
+  const hop = (q: { x: number; z: number }) => {
+    const last = pts[pts.length - 1];
+    if (Math.hypot(q.x - last.x, q.z - last.z) > 0.15) pts.push(q);
+  };
+  for (const q of pre) hop(q);
+  hop(entry);
+  for (const v of chain) hop(lanes[v]);
+  hop(exit);
+  for (const q of postHop) hop(q);
+  pts.push(seat);
+  return route(pts);
+}
+
+/** The maintenance crew: placed mechanics respond to breakdowns; legacy shop walkers on accept. */
+function MaintenanceCrew({ machines }: { machines: FactoryItem[] }) {
+  const mechanic = useMemo(() => propParts("mechanic", 0.9, 0.6), []);
+  const desk = useMemo(() => propParts("workdesk", STRUCTURES.workdesk.w, STRUCTURES.workdesk.d), []);
+  const items = useFactory((s) => s.items);
+  // the crew room is the walled room holding the most placed mechanics (desk and seats go there)
+  const shop = useMemo(() => {
+    const counts = new Map<string, { room: FactoryItem; n: number }>();
+    for (const it of items) {
+      if (it.kind !== "mechanic") continue;
+      const room = roomAt(it.x, it.z, items);
+      if (!room) continue;
+      const e = counts.get(room.id) ?? { room, n: 0 };
+      e.n += 1;
+      counts.set(room.id, e);
+    }
+    let best: FactoryItem | undefined;
+    let n = 0;
+    for (const e of counts.values())
+      if (e.n > n) {
+        n = e.n;
+        best = e.room;
+      }
+    return best;
+  }, [items]);
+  const faults = useFaults((s) => s.open);
+  const byId = useMemo(() => new Map(machines.map((m) => [m.id, m])), [machines]);
+  const crew = useMemo(() => items.filter((i) => i.kind === "mechanic"), [items]);
+  const byItem = useMemo(() => {
+    const out = new Map<string, RepairTicket>();
+    for (const t of Object.values(faults)) if (t.mechanicId) out.set(t.mechanicId, t);
+    return out;
+  }, [faults]);
+  // with no work the crew sits at the desk inside the crew room, packed into rows that fit
+  const seats = useMemo(() => {
+    const s = shop;
+    if (!s || crew.length === 0) return null;
+    const perRow = Math.max(1, Math.floor(((s.w ?? 0) - 1.6) / 1.4));
+    return crew.map((_, i) => {
+      const row = Math.floor(i / perRow);
+      const inRow = Math.min(perRow, crew.length - row * perRow);
+      const col = i % perRow;
+      return {
+        x: s.x + (col - (inRow - 1) / 2) * 1.4,
+        z: s.z + 1.1 + row * 1.4,
+        yaw: Math.PI,
+      };
+    });
+  }, [shop, crew]);
+  // jobs accepted from the card with no placed mechanic around: the shop crew still walks
+  const legacy = useMemo(() => {
+    const out: (RepairTicket | undefined)[] = Array.from({ length: MECHANIC_COUNT }, () => undefined);
+    for (const t of Object.values(faults)) {
+      if (!t.mechanicId && t.mechanic !== undefined && t.mechanic >= 0 && t.mechanic < MECHANIC_COUNT)
+        out[t.mechanic] = t;
+    }
+    return out;
+  }, [faults]);
+  // waiting spots in a rank beside the maintenance shop (or at the site centre if it is gone)
+  const posts = useMemo(() => {
+    const cx = shop ? shop.x + (shop.w ?? STRUCTURES.room.w) / 2 + 2.8 : 0;
+    const cz = shop ? shop.z : 0;
+    return Array.from({ length: MECHANIC_COUNT }, (_, i) => ({
+      x: cx + (i % 3) * 2.2,
+      z: cz + (Math.floor(i / 3) - 1) * 2.2,
+      yaw: -Math.PI / 2,
+    }));
+  }, [shop]);
+  return (
+    <>
+      {seats && shop && (
+        <group position={[shop.x, 0, shop.z]}>
+          <Parts parts={desk} />
+        </group>
+      )}
+      {crew.map((m, i) => (
+        <CrewMember
+          key={m.id}
+          item={m}
+          seat={seats?.[i]}
+          job={byItem.get(m.id)}
+          parts={mechanic}
+          machines={byId}
+          items={items}
+        />
+      ))}
+      <CrewTag crew={crew} />
+      {legacy.map((job, i) => (
+        <Mechanic key={i} no={i} post={posts[i]} job={job} parts={mechanic} machines={byId} />
+      ))}
+    </>
+  );
+}
+
+/** Badge tag over the picked mechanic, in the same style as the machine tags. */
+function CrewTag({ crew }: { crew: FactoryItem[] }) {
+  const editable = useContext(Editable);
+  const id = useFactory((s) => (editable ? s.selectedId : s.inspectId));
+  const item = useMemo(() => crew.find((m) => m.id === id), [crew, id]);
+  if (!item) return null;
+  return (
+    <group position={[item.x, 0, item.z]}>
+      <group position-y={2.3}>
+        <Html center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
+          <div className="pill-label">
+            <span>{`${item.code ? `${item.code} · ` : ""}${item.name || STRUCTURES.mechanic.label}`}</span>
+          </div>
+        </Html>
+      </group>
+    </group>
+  );
+}
+
+/**
+ * A mechanic the user placed on the plan, with his badge tag (code · name). With no job he sits at
+ * the crew desk in the maintenance shop (or stands at his spot if the shop is gone); assigned to a
+ * breakdown he gets up, walks to the machine and repairs it.
+ */
+function CrewMember({
+  item,
+  seat,
+  job,
+  parts,
+  machines,
+  items,
+}: {
+  item: FactoryItem;
+  seat?: { x: number; z: number; yaw: number };
+  job?: RepairTicket;
+  parts: Part[];
+  machines: Map<string, FactoryItem>;
+  items: FactoryItem[];
+}) {
+  const startRepair = useFaults((s) => s.startRepair);
+  const h = useItemHandlers();
+  const editable = useContext(Editable);
+  // lunch 12:00-13:00 and the evening break 17:00-20:00: the crew rests at the desk
+  const resting = isPlantBreak(useNow(10000));
+  const machine = job ? machines.get(job.machineId) : undefined;
+  const spot = useMemo(() => (machine ? crewSpot(machine, CREW_SPOTS[0]) : null), [machine]);
+  const origin = seat ?? { x: item.x, z: item.z, yaw: 0 };
+  const walk = useMemo<PatrolStop[] | null>(
+    () =>
+      machine && spot
+        ? crewWalk(
+            origin,
+            { x: spot.x, z: spot.z, yaw: spot.a + Math.atan2(-spot.lx, -spot.lz) },
+            items,
+          )
+        : null,
+    [machine, spot, origin.x, origin.z, origin.yaw, items],
+  );
+  const onArrive = useCallback(() => {
+    if (machine) startRepair(machine.id);
+  }, [machine, startRepair]);
+  return (
+    <>
+      {/* invisible pick target so the mechanic can be selected like any placed structure */}
+      {editable && (
+        <mesh
+          position={[item.x, 0.9, item.z]}
+          onPointerDown={(e) => h.down(e, item.id)}
+          onClick={(e) => h.click(e, item.id)}
+        >
+          <boxGeometry args={[1.0, 1.8, 0.8]} />
+          <meshBasicMaterial visible={false} />
+        </mesh>
+      )}
+      {!job || !machine || !spot || !walk || resting ? (
+        seat ? (
+          // no work, or the plant is on break: sitting at the crew desk
+          <group position={[seat.x, 0, seat.z]} rotation-y={seat.yaw}>
+            <LivingParts parts={parts} mode="sit" id={`crew-${item.id}`} />
+          </group>
+        ) : (
+          // the shop room is gone: just stand still at his own spot
+          <PatrollingParts
+            parts={parts}
+            stops={[{ x: item.x, z: item.z, yaw: seedOf(item.id) * Math.PI * 2, wait: 8 }]}
+            id={`crew-${item.id}`}
+          />
+        )
+      ) : job.state === "repairing" ? (
+        <group position={[machine.x, 0, machine.z]} rotation-y={spot.a}>
+          <group position={[spot.lx, 0, spot.lz]} rotation-y={Math.atan2(-spot.lx, -spot.lz)}>
+            <LivingParts parts={parts} mode="work" id={`crew-${item.id}-work`} />
+          </group>
+        </group>
+      ) : (
+        <PatrollingParts parts={parts} stops={walk} id={`crew-${item.id}-walk`} onArrive={onArrive} />
+      )}
     </>
   );
 }
@@ -714,23 +1520,136 @@ function LineSupervisors({ machines }: { machines: FactoryItem[] }) {
   const supervisor = useMemo(() => propParts("supervisor", 0.8, 0.6), []);
   const canteen = useCanteen();
   const now = useNow();
-  const lunch = isLunchBreak(now);
+  // supervisors rest with the plant: lunch 12:00-13:00 and the evening break 17:00-20:00
+  const resting = isLunchBreak(now) || isEveningBreak(now);
   const routes = useMemo(() => {
     const base = LINES.map((line) => ({
       line,
       stops: patrolRoute(line, machines),
     })).filter((r) => r.stops.length);
-    // 12:00-13:00 the supervisors break with the crew: one stop each inside the canteen
-    if (!lunch || !canteen) return base;
+    // 12:00-13:00 and 17:00-20:00 the supervisors break with the crew: one stop each inside the canteen
+    if (!resting || !canteen) return base;
     return base.map(({ line }, i) => ({
       line,
       stops: [{ x: canteen.x - 3 + i * 1.8, z: canteen.z, yaw: Math.PI }],
     }));
-  }, [machines, lunch, canteen]);
+  }, [machines, resting, canteen]);
   return (
     <>
       {routes.map(({ line, stops }) => (
         <PatrollingParts key={line} parts={supervisor} stops={stops} id={`line-supervisor-${line}`} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * Patrol route for the supervisor of one floor-pad area: every machine standing inside the pad is
+ * his own responsibility, and the route checks each one at its front corner, with an announcement
+ * stop at the centre of the area. On an empty pad he wanders around the area at random instead.
+ * Deterministic per pad, so every supervisor keeps his own habits.
+ */
+function padPatrol(pad: FactoryItem, machines: FactoryItem[]): PatrolStop[] {
+  const spec = STRUCTURES.floorPad;
+  const hw = (pad.w ?? spec.w) / 2;
+  const hd = (pad.d ?? spec.d) / 2;
+  const a = (pad.rot * Math.PI) / 2;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  // machines whose centre lies inside the pad footprint (in the pad's own rotated frame)
+  const own = machines.filter((m) => {
+    const dx = m.x - pad.x;
+    const dz = m.z - pad.z;
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    return Math.abs(lx) <= hw && Math.abs(lz) <= hd;
+  });
+  const stops: PatrolStop[] = [];
+  if (own.length) {
+    own.sort((p, q) => p.x - q.x || p.z - q.z);
+    for (const [i, m] of own.entries()) {
+      const ms = MACHINES[m.kind as MachineKind];
+      const ma = (m.rot * Math.PI) / 2;
+      const front = (m.d ?? ms.d) / 2 + 0.6;
+      const lat = (i % 2 ? -1 : 1) * ((m.w ?? ms.w) / 2 + 0.5);
+      stops.push({
+        x: m.x + Math.sin(ma) * front + Math.cos(ma) * lat,
+        z: m.z + Math.cos(ma) * front - Math.sin(ma) * lat,
+        yaw: ma + Math.PI,
+        inspect: true,
+        wait: 2.2 + seedOf(`pad-sup-${m.id}`) * 2.2,
+      });
+    }
+    stops.push({
+      x: pad.x,
+      z: pad.z,
+      yaw: hw >= hd ? 0 : Math.PI / 2,
+      announce: true,
+      wait: 2.6 + seedOf(`pad-sup-${pad.id}`) * 1.6,
+    });
+  } else {
+    for (let i = 0; i < 10; i++) {
+      const lx = (seedOf(`pad-wx-${pad.id}-${i}`) - 0.5) * 2 * Math.max(0.6, hw - 1.2);
+      const lz = (seedOf(`pad-wz-${pad.id}-${i}`) - 0.5) * 2 * Math.max(0.6, hd - 1.2);
+      stops.push({
+        x: pad.x + cos * lx + sin * lz,
+        z: pad.z - sin * lx + cos * lz,
+        yaw: Math.floor(seedOf(`pad-wy-${pad.id}-${i}`) * 4) * (Math.PI / 2),
+        inspect: i % 3 === 1,
+        wait: 1.6 + seedOf(`pad-ww-${pad.id}-${i}`) * 2.4,
+      });
+    }
+  }
+  return stops;
+}
+
+/** One supervisor figure per floor-pad area, walking his own patch and checking its machines. */
+function PadSupervisor({
+  pad,
+  machines,
+  parts,
+}: {
+  pad: FactoryItem;
+  machines: FactoryItem[];
+  parts: Part[];
+}) {
+  const stops = useMemo(() => padPatrol(pad, machines), [pad, machines]);
+  if (!stops.length) return null;
+  return (
+    <group position={[0, (pad.layer ?? 0) * 0.02, 0]}>
+      <PatrollingParts parts={parts} stops={stops} id={`pad-supervisor-${pad.id}`} />
+    </group>
+  );
+}
+
+/** The floor-pad area supervisors — only for pads that lie on walled rooms; open pads have none. */
+function PadSupervisors({ machines }: { machines: FactoryItem[] }) {
+  const supervisor = useMemo(() => propParts("supervisor", 0.8, 0.6), []);
+  const items = useFactory((s) => s.items);
+  const pads = useMemo(
+    () =>
+      items.filter((i) => {
+        if (i.kind !== "floorPad") return false;
+        const spec = STRUCTURES.floorPad;
+        const hw = (i.w ?? spec.w) / 2;
+        const hd = (i.d ?? spec.d) / 2;
+        const a = (i.rot * Math.PI) / 2;
+        const cos = Math.cos(a);
+        const sin = Math.sin(a);
+        // a pad counts as walled when any of its corners reaches a walled room
+        return [
+          [-hw, -hd],
+          [hw, -hd],
+          [hw, hd],
+          [-hw, hd],
+        ].some(([lx, lz]) => !!roomAt(i.x + cos * lx + sin * lz, i.z - sin * lx + cos * lz, items));
+      }),
+    [items],
+  );
+  return (
+    <>
+      {pads.map((pad) => (
+        <PadSupervisor key={pad.id} pad={pad} machines={machines} parts={supervisor} />
       ))}
     </>
   );
@@ -788,6 +1707,18 @@ function Operators({
   const canteen = useCanteen();
   const seats = useMemo(() => (canteen ? canteenSeats(canteen) : []), [canteen]);
   const cap = capacityFor(posts.length);
+  const items = useFactory((s) => s.items);
+  // the lunch walk rides the green walkways; routes are worked out once per layout change
+  const routes = useMemo(() => {
+    if (shift !== "day" || seats.length === 0) return [];
+    const ctx = {
+      walls: wallLines(items),
+      doors: doorPassages(items),
+      lanes: items.filter((i) => i.kind === "walkway").map(walkRect),
+      bodies: machineRects(items),
+    };
+    return posts.map((p, i) => lunchRoute(p, seats[i % seats.length], ctx));
+  }, [items, posts, seats, shift]);
 
   useFrame(({ clock }) => {
     const body = bodies.current;
@@ -795,8 +1726,9 @@ function Operators({
     if (!body || !arm) return;
     const on = useFactory.getState().animate ? 1 : 0;
     const t = clock.elapsedTime;
-    // 12:00-13:00 the crew eats in the canteen: each operator walks over (k 0 -> 1) and back
-    const lunchWalk = shift === "day" && on && seats.length > 0 ? 1 : 0;
+    // 12:00-13:00 the crew eats in the canteen: each operator walks over (k 0 -> 1) and back,
+    // along the walkway routes, even on the layout page where the idle animation is switched off
+    const lunchWalk = shift === "day" && seats.length > 0 ? 1 : 0;
     const mins = lunchWalk ? minutesOfDay(new Date()) : 0;
     posts.forEach((p, i) => {
       const u = t + p.phase * 3;
@@ -810,12 +1742,29 @@ function Operators({
         const kOut = Math.min(1, Math.max(0, (mins - (LUNCH_END_MIN + st)) / 2.5));
         k = Math.min(1, Math.max(0, kIn - kOut));
       }
-      const seat = seats[i % seats.length];
+      const seat = seats.length > 0 ? seats[i % seats.length] : null;
       const e = k * k * (3 - 2 * k);
       const going = k > 0.02 && k < 0.98;
-      const x = p.x + p.ax * (drift + sway) + (seat.x - p.x) * e;
-      const z = p.z + p.az * (drift + sway) + (seat.z - p.z) * e;
-      const yaw = p.yaw + Math.sin(u * 0.47) * 0.3 * on + turnTo(p.yaw, seat.yaw) * e;
+      let x = p.x + p.ax * (drift + sway);
+      let z = p.z + p.az * (drift + sway);
+      let yaw = p.yaw + Math.sin(u * 0.47) * 0.3 * on + (seat ? turnTo(p.yaw, seat.yaw) * e : 0);
+      const route = routes[i];
+      if (seat && route && route.total > 0.01) {
+        // place the walk by distance along the route, turning to face the direction of travel
+        const d = e * route.total;
+        let s = 1;
+        while (s < route.pts.length - 1 && route.cum[s] < d) s++;
+        const a = route.pts[s - 1];
+        const b = route.pts[s];
+        const seg = Math.max(1e-6, route.cum[s] - route.cum[s - 1]);
+        const f = (d - route.cum[s - 1]) / seg;
+        x = a.x + (b.x - a.x) * f;
+        z = a.z + (b.z - a.z) * f;
+        if (going && seg > 0.01) {
+          const w = Math.min(1, Math.max(0, (k - 0.02) / 0.12, (0.98 - k) / 0.12));
+          yaw += turnTo(yaw, Math.atan2(b.x - a.x, b.z - a.z)) * w;
+        }
+      }
       const stride = t * 9 + i * 1.9;
       const bob = going ? Math.abs(Math.cos(stride)) * 0.045 : Math.abs(Math.sin(u * 1.3)) * 0.012 * on;
       dummy.position.set(x, bob, z);
@@ -875,6 +1824,7 @@ function Operators({
 /** Status lamps (green = running in this shift) and the operators standing at their machines. */
 function Staffing({ machines }: { machines: FactoryItem[] }) {
   const lamps = useRef<InstancedMesh>(null);
+  const lit = useRef(true);
   const shift = useFactory((s) => s.shift);
   const staff = useFactory((s) => s.staff[s.shift]);
   const perWorker = useFactory((s) => s.machinesPerWorker);
@@ -882,7 +1832,8 @@ function Staffing({ machines }: { machines: FactoryItem[] }) {
   const faults = useFaults((s) => s.open);
   useFaultTicker();
   const now = useNow();
-  const lunch = isLunchBreak(now);
+  // the plant rests at lunch 12:00-13:00 and on the evening break 17:00-20:00
+  const resting = isLunchBreak(now) || isEveningBreak(now);
   // the operator of a broken machine steps away until it is repaired
   const attended = useMemo(() => plan.attendedIds.filter((id) => !faults[id]), [plan, faults]);
   const lampCap = capacityFor(machines.length);
@@ -904,16 +1855,31 @@ function Staffing({ machines }: { machines: FactoryItem[] }) {
             ? fault.state === "repairing"
               ? "#F59E0B"
               : "#EF4444"
-            : plan.runningIds.has(it.id) && !lunch
-              ? "#22C55E"
-              : "#8A93A6",
+            : plan.runningIds.has(it.id) && !resting
+              ? lit.current
+        ? "#22C55E"
+        : "#0F3A21"
+      : "#000000",
         ),
       );
     });
     mesh.count = machines.length;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [machines, plan, lampCap, faults, lunch]);
+  }, [machines, plan, lampCap, faults, resting]);
+  // the green running lamps blink on and off in step; grey, red and orange stay steady
+  useFrame(({ clock }) => {
+    const on = clock.elapsedTime % 1.1 < 0.55;
+    if (on === lit.current) return;
+    lit.current = on;
+    const mesh = lamps.current;
+    if (!mesh || !mesh.instanceColor) return;
+    machines.forEach((it, i) => {
+      if (faults[it.id] || !plan.runningIds.has(it.id) || resting) return;
+      mesh.setColorAt(i, tint.set(on ? "#22C55E" : "#0F3A21"));
+    });
+    mesh.instanceColor.needsUpdate = true;
+  });
 
   return (
     <>
@@ -936,20 +1902,32 @@ function itemHeight(item: FactoryItem) {
 }
 
 function Selection() {
-  const item = useFactory((s) => s.items.find((i) => i.id === s.selectedId));
+  const selectedIds = useFactory((s) => s.selectedIds);
+  const selectedId = useFactory((s) => s.selectedId);
+  const items = useFactory((s) => s.items);
   const edges = useMemo(() => new EdgesGeometry(UNIT_BOX), []);
-  if (!item) return null;
-  const [w, d] = footprint(item);
-  const h = itemHeight(item);
+  const picked = useMemo(() => {
+    const ids = selectedIds.length ? selectedIds : selectedId ? [selectedId] : [];
+    const set = new Set(ids);
+    return items.filter((i) => set.has(i.id));
+  }, [items, selectedIds, selectedId]);
   return (
-    <group position={[item.x, h / 2, item.z]} scale={[w + 0.5, h, d + 0.5]}>
-      <mesh geometry={UNIT_BOX} raycast={() => null}>
-        <meshBasicMaterial color="#2F55E6" transparent opacity={0.12} depthWrite={false} />
-      </mesh>
-      <lineSegments geometry={edges} raycast={() => null}>
-        <lineBasicMaterial color="#2F55E6" />
-      </lineSegments>
-    </group>
+    <>
+      {picked.map((item) => {
+        const [w, d] = footprint(item);
+        const h = itemHeight(item);
+        return (
+          <group key={item.id} position={[item.x, h / 2, item.z]} scale={[w + 0.5, h, d + 0.5]}>
+            <mesh geometry={UNIT_BOX} raycast={() => null}>
+              <meshBasicMaterial color="#2F55E6" transparent opacity={0.12} depthWrite={false} />
+            </mesh>
+            <lineSegments geometry={edges} raycast={() => null}>
+              <lineBasicMaterial color="#2F55E6" />
+            </lineSegments>
+          </group>
+        );
+      })}
+    </>
   );
 }
 
@@ -976,10 +1954,19 @@ function Ghost() {
 }
 
 function Keyboard() {
+  const controls = useThree((s) => s.controls) as any;
+  const camera = useThree((s) => s.camera);
+  // arrow / WASD panning: the keys held right now
+  const held = useRef(new Set<string>());
+  const rightV = useRef(new Vector3());
+  const fwdV = useRef(new Vector3());
+  const typing = (e: KeyboardEvent) => {
+    const el = e.target as HTMLElement | null;
+    return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (typing(e)) return;
       const s = useFactory.getState();
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === "z") {
@@ -995,100 +1982,61 @@ function Keyboard() {
       } else if (key === "r") {
         if (s.placing) ghost.rot = (ghost.rot + 1) % 4;
         else if (s.selectedId) s.rotate(s.selectedId);
-      } else if ((key === "delete" || key === "backspace") && s.selectedId) {
+      } else if ((key === "delete" || key === "backspace") && (s.selectedId || s.selectedIds.length)) {
         e.preventDefault();
-        s.remove(s.selectedId);
+        if (s.selectedIds.length > 1) s.removeMany(s.selectedIds);
+        else if (s.selectedId) s.remove(s.selectedId);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  return null;
-}
-
-/** Pole height of the line signs, in metres above the factory floor. */
-const SIGN_H = 16;
-
-/** The front face of a line sign: "LINE n" painted large and centred right on the board. */
-function SignFace({ line }: { line: number }) {
-  const tex = useMemo(() => {
-    const c = document.createElement("canvas");
-    c.width = 512;
-    c.height = 192;
-    const g = c.getContext("2d")!;
-    g.clearRect(0, 0, c.width, c.height);
-    g.fillStyle = "#FFFFFF";
-    g.font = "700 108px Arial, Helvetica, sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText(`LINE ${line}`, 256, 102);
-    const t = new CanvasTexture(c);
-    t.anisotropy = 4;
-    return t;
-  }, [line]);
-  return (
-    <mesh position-z={0.16} raycast={() => null}>
-      <planeGeometry args={[6.6, 2.3]} />
-      <meshBasicMaterial map={tex} transparent toneMapped={false} />
-    </mesh>
-  );
-}
-
-/**
- * A tall sign per production line ("LINE 1" … "LINE 6"): a slim pole rises from a floor ring in
- * the middle of the line up to a board with the line number, so each line's area is readable from
- * far away in the control room.
- */
-function LineSigns({ machines }: { machines: FactoryItem[] }) {
-  const signs = useMemo(
-    () =>
-      LINES.map((line) => {
-        const own = machines.filter((m) => m.line === line);
-        if (!own.length) return null;
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minZ = Infinity;
-        let maxZ = -Infinity;
-        for (const m of own) {
-          const spec = MACHINES[m.kind as MachineKind];
-          const w = m.w ?? spec.w;
-          const d = m.d ?? spec.d;
-          minX = Math.min(minX, m.x - w / 2);
-          maxX = Math.max(maxX, m.x + w / 2);
-          minZ = Math.min(minZ, m.z - d / 2);
-          maxZ = Math.max(maxZ, m.z + d / 2);
-        }
-        return { line, x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
-      }).filter((s): s is { line: number; x: number; z: number } => !!s),
-    [machines],
-  );
-  return (
-    <>
-      {signs.map((s) => (
-        <group key={s.line} position={[s.x, 0, s.z]}>
-          {/* the leader line: a slim pole from the floor ring up to the sign board */}
-          <mesh position-y={SIGN_H / 2} raycast={() => null}>
-            <cylinderGeometry args={[0.09, 0.09, SIGN_H, 8]} />
-            <meshStandardMaterial color="#8A94A8" roughness={0.7} />
-          </mesh>
-          {/* floor marker showing where the line's area is */}
-          <mesh rotation-x={-Math.PI / 2} position-y={0.09} raycast={() => null}>
-            <ringGeometry args={[1.5, 2, 40]} />
-            <meshBasicMaterial color="#2F55E6" transparent opacity={0.5} depthWrite={false} />
-          </mesh>
-          {/* the board itself, with the number painted onto it so the text turns with the sign */}
-          <group position-y={SIGN_H}>
-            <mesh raycast={() => null}>
-              <boxGeometry args={[7, 2.6, 0.3]} />
-              <meshStandardMaterial color="#2F55E6" roughness={0.55} />
-            </mesh>
-            <SignFace line={s.line} />
-          </group>
-        </group>
-      ))}
-    </>
-  );
-}
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+      }, []);
+      useEffect(() => {
+        const PAN_KEYS = new Set(["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"]);
+        const track = (e: KeyboardEvent, on: boolean) => {
+          if (typing(e)) return;
+          const key = e.key.toLowerCase();
+          if (!PAN_KEYS.has(key)) return;
+          e.preventDefault();
+          if (on) held.current.add(key);
+          else held.current.delete(key);
+        };
+        const down = (e: KeyboardEvent) => track(e, true);
+        const up = (e: KeyboardEvent) => track(e, false);
+        const clear = () => held.current.clear();
+        window.addEventListener("keydown", down);
+        window.addEventListener("keyup", up);
+        window.addEventListener("blur", clear);
+        return () => {
+          window.removeEventListener("keydown", down);
+          window.removeEventListener("keyup", up);
+          window.removeEventListener("blur", clear);
+        };
+      }, []);
+      // slide the camera (and its orbit target) left/right/forward/back in screen space
+      useFrame((_, dt) => {
+        if (!controls || held.current.size === 0) return;
+        let dx = 0;
+        let dz = 0;
+        if (held.current.has("arrowleft") || held.current.has("a")) dx -= 1;
+        if (held.current.has("arrowright") || held.current.has("d")) dx += 1;
+        if (held.current.has("arrowup") || held.current.has("w")) dz -= 1;
+        if (held.current.has("arrowdown") || held.current.has("s")) dz += 1;
+        if (!dx && !dz) return;
+        const right = rightV.current.setFromMatrixColumn(camera.matrix, 0);
+        const fwd = camera.getWorldDirection(fwdV.current);
+        fwd.y = 0;
+        fwd.normalize();
+        const step = camera.position.distanceTo(controls.target) * 0.55 * Math.min(dt, 0.1);
+        const ox = (right.x * dx - fwd.x * dz) * step;
+        const oz = (right.z * dx - fwd.z * dz) * step;
+        controls.target.x += ox;
+        controls.target.z += oz;
+        camera.position.x += ox;
+        camera.position.z += oz;
+      });
+      return null;
+    }
 
 function Plant() {
   const items = useFactory((s) => s.items);
@@ -1098,10 +2046,13 @@ function Plant() {
     const byKind = {} as Record<MachineKind, FactoryItem[]>;
     for (const k of MACHINE_KINDS) byKind[k] = [];
     for (const it of items) {
-      if (isMachineKind(it.kind)) {
-        machines.push(it);
-        byKind[it.kind].push(it);
-      } else structures.push(it);
+        if (isMachineKind(it.kind)) {
+          machines.push(it);
+          byKind[it.kind].push(it);
+        } else if (it.kind !== "mechanic") {
+          // placed mechanics are drawn by MaintenanceCrew as living figures instead of props
+          structures.push(it);
+        }
     }
     return { structures, machines, byKind };
   }, [items]);
@@ -1116,8 +2067,9 @@ function Plant() {
       <Staffing machines={machines} />
       <MachineTag machines={machines} />
       <FaultMarkers machines={machines} />
+      <MaintenanceCrew machines={machines} />
       <LineSupervisors machines={machines} />
-      <LineSigns machines={machines} />
+      <PadSupervisors machines={machines} />
     </>
   );
 }
@@ -1148,7 +2100,7 @@ function ViewRig() {
       controls.minAzimuthAngle = 0;
       controls.maxAzimuthAngle = 0;
       controls.enableRotate = false;
-      // nothing to rotate in the plan: the left button drags the map instead
+      // nothing to rotate in the plan: drag on bare ground selects many items, right button pans
       controls.mouseButtons = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
       controls.touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_PAN };
       camera.position.set(t.x, Math.max(150, LAND.d * 1.35), t.z + 0.01);
@@ -1158,8 +2110,9 @@ function ViewRig() {
       controls.minAzimuthAngle = -Infinity;
       controls.maxAzimuthAngle = Infinity;
       controls.enableRotate = true;
-      // 3D: drag with the left button to turn the view, right button (or Shift + drag) to move it
-      controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+      // 3D: the left button draws the selection band on bare ground, so the middle button turns
+      // the view and the right button (or Shift + drag) moves it; the wheel still zooms
+      controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.PAN };
       controls.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
       const dist = camera.position.distanceTo(t);
       camera.position.set(t.x, t.y + dist * 0.72, t.z + dist * 0.69);
@@ -1193,6 +2146,7 @@ function FocusRig() {
  * card; nothing can be moved here.
  */
 export function FactoryViewer() {
+  const groundColor = useFactory((s) => s.groundColor);
   return (
     <Canvas
       dpr={[1, 2]}
@@ -1210,6 +2164,7 @@ export function FactoryViewer() {
         maxDistance={520}
         enableDamping
         dampingFactor={0.12}
+        zoomToCursor
       />
       <ViewRig />
       <FocusRig />
@@ -1224,7 +2179,7 @@ export function FactoryViewer() {
         onClick={(e) => e.delta <= 4 && useFactory.getState().setInspect(null)}
       >
         <planeGeometry args={[LAND.w, LAND.d]} />
-        <meshStandardMaterial color="#E9ECF3" roughness={0.95} />
+        <meshStandardMaterial color={groundColor} roughness={0.95} />
       </mesh>
       <FactoryModel />
     </Canvas>
@@ -1233,29 +2188,40 @@ export function FactoryViewer() {
 
 export function FactoryScene() {
   return (
-    <Canvas
-      dpr={[1, 2]}
-      camera={{ position: [0, 112, 108], fov: 38, near: 1, far: 3000 }}
-      gl={{ antialias: true }}
-    >
-      <color attach="background" args={["#E7EBF6"]} />
-      <hemisphereLight args={["#FFFFFF", "#C3CCE6", 1.5]} />
-      <directionalLight position={[120, 220, 90]} intensity={1.6} color="#FFFDF8" />
-      <MapControls
-        makeDefault
-        target={[0, 0, 0]}
-        maxPolarAngle={Math.PI / 2.15}
-        minDistance={15}
-        maxDistance={520}
-        enableDamping
-        dampingFactor={0.12}
+    <div className="relative h-full w-full">
+      <Canvas
+        dpr={[1, 2]}
+        camera={{ position: [0, 112, 108], fov: 38, near: 1, far: 3000 }}
+        gl={{ antialias: true }}
+      >
+        <color attach="background" args={["#E7EBF6"]} />
+        <hemisphereLight args={["#FFFFFF", "#C3CCE6", 1.5]} />
+        <directionalLight position={[120, 220, 90]} intensity={1.6} color="#FFFDF8" />
+        <MapControls
+          makeDefault
+          target={[0, 0, 0]}
+          maxPolarAngle={Math.PI / 2.15}
+          minDistance={15}
+          maxDistance={520}
+          enableDamping
+          dampingFactor={0.12}
+          zoomToCursor
+        />
+        <ViewRig />
+        <Ground />
+        <Plant />
+        <Selection />
+        <Ghost />
+        <Keyboard />
+      </Canvas>
+      {/* the rubber band drawn while selecting many items on bare ground */}
+      <div
+        ref={(el) => {
+          bandEl = el;
+        }}
+        className="pointer-events-none absolute border-[1.5px] border-dashed border-blue-600 bg-blue-600/10"
+        style={{ display: "none" }}
       />
-      <ViewRig />
-      <Ground />
-      <Plant />
-      <Selection />
-      <Ghost />
-      <Keyboard />
-    </Canvas>
+    </div>
   );
 }

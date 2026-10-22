@@ -32,11 +32,11 @@ function modelFor(kind: ItemKind): Object3D {
       new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }),
     );
   const spec = STRUCTURES[kind as StructureKind];
-  if (kind === "companysign") return buildGroup(previewParts(kind));
+  if (kind === "companysign") return buildGroup(previewParts(kind as StructureKind));
   if (spec.group === "site") {
     // long items are shortened so the thumbnail shows their detail rather than a thin strip
     const w =
-      kind === "road" ? 14 : kind === "fence" ? 7.5 : kind === "shelf" ? 4 : kind === "shelfMulti" ? 5 : kind === "walkway" ? 6 : spec.w;
+      kind === "road" ? 14 : kind === "fence" ? 7.5 : kind === "shelf" ? 4 : kind === "shelfMulti" ? 5 : kind === "workpieceShelf" ? 4 : kind === "walkway" ? 6 : spec.w;
     return buildGroup(propParts(kind as StructureKind, w, spec.d));
   }
   return buildGroup(previewParts(kind as StructureKind));

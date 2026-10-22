@@ -2,11 +2,13 @@ import { create } from "zustand";
 import { tr } from "@/lib/i18n";
 import {
   DEFAULT_STAFF,
+  isFlatArea,
   isMachineKind,
   isMultiStorey,
   isSiteProp,
   resizeOf,
   MAX_FLOORS,
+  MAX_LAYER,
   isStructureKind,
   LAND,
   MACHINE_KINDS,
@@ -27,12 +29,18 @@ export type FactoryItem = {
   /** Footprint, structures only. */
   w?: number;
   d?: number;
-  /** Optional name: shown on structures, used as the machine number on machines. */
-  name?: string;
+      /** Optional name: shown on structures, used as the machine number on machines. */
+      name?: string;
+      /** Employee badge number, mechanic items only (e.g. M-01); shown on the crew tag. */
+      code?: string;
   /** Number of storeys, office and building only. */
   floors?: number;
   /** Production line of a machine: lines 1-2 are Production Plant 1, lines 3-6 are Plant 2. */
   line?: number;
+  /** Stacking level of a flat ground area (parking, road, walkway, floor pad): higher draws on top. */
+  layer?: number;
+  /** Driving circuit of a forklift: world-space waypoints it loops through while animated. */
+  route?: { x: number; z: number }[];
 };
 
 export type Shift = "day" | "night";
@@ -44,17 +52,21 @@ export type FactoryLayout = {
   machinesPerWorker: number;
   /** Which built-in additions this layout already has (see upgradeLayout). */
   defaults?: number;
+  /** Site ground colour, repaintable in the editor. */
+  groundColor?: string;
 };
 
 /** Bumped whenever new items are added to the built-in plant, so saved layouts can receive them. */
-const DEFAULTS_VERSION = 4;
+const DEFAULTS_VERSION = 5;
+
+/** Default colour of the site ground; the editor can repaint it. */
+export const DEFAULT_GROUND_COLOR = "#E9ECF3";
+const isHexColor = (v: any) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
 
 /** Lines 1 and 2 belong to Production Plant 1, lines 3 to 6 to Production Plant 2. */
 export const LINES = [1, 2, 3, 4, 5, 6];
 export const plantOfLine = (line: number) => (line <= 2 ? 1 : 2);
 export const plantName = (plant: number) => `PRODUCTION PLANT ${plant}`;
-
-const STORAGE_KEY = "nuritrack.factory.v3";
 
 /** Machine codes are MC-001, MC-002 ... */
 export const machineCode = (n: number) => `MC-${String(n).padStart(3, "0")}`;
@@ -63,6 +75,16 @@ export function nextMachineCode(items: FactoryItem[]) {
   const used = new Set(items.map((i) => i.name));
   for (let n = 1; ; n++) if (!used.has(machineCode(n))) return machineCode(n);
 }
+
+/** The next free mechanic badge number: M-01, M-02, ... (used numbers are never reused). */
+export const nextMechanicCode = (items: FactoryItem[]) => {
+  let max = 0;
+  for (const i of items) {
+    const n = /^M-(\d+)$/i.exec(i.code ?? "");
+    if (n) max = Math.max(max, Number(n[1]));
+  }
+  return `M-${String(max + 1).padStart(2, "0")}`;
+};
 
 const HISTORY_LIMIT = 60;
 
@@ -165,8 +187,9 @@ export function defaultLayout(): FactoryLayout {
   structure("canteen", "building", [800, 439, 947, 598], tr("구내식당", "Canteen", "โรงอาหาร"), 1);
   structure("parking-main", "parking", [-65, 380, 88, 610], undefined);
 
-  // company sign wall facing the road, in front of the lower hall
+  // company sign wall at the entrance, and the area sign on the lawn in front of it
   items.push({ id: "sign-main", kind: "companysign", x: 2, z: 56, rot: 0, w: 14, d: 2.4 });
+  items.push({ id: "sign-area", kind: "areaSign", x: 2, z: 62, rot: 0, w: 8, name: "FACTORY" });
 
   // Finished-goods store: two deep multi-level racks (8 bays of 6 slots each) running along
   // the room's long axis, with a wide picking aisle between them
@@ -206,7 +229,7 @@ export function defaultLayout(): FactoryLayout {
       });
     }
   }
-  return { version: 1, items, staff: { ...DEFAULT_STAFF }, machinesPerWorker: 1, defaults: DEFAULTS_VERSION };
+  return { version: 1, items, staff: { ...DEFAULT_STAFF }, machinesPerWorker: 1, defaults: DEFAULTS_VERSION, groundColor: DEFAULT_GROUND_COLOR };
 }
 
 /**
@@ -215,37 +238,43 @@ export function defaultLayout(): FactoryLayout {
  * and gives machines their production line. Runs once per layout.
  */
 function upgradeLayout(layout: FactoryLayout): FactoryLayout {
-  if ((layout.defaults ?? 0) >= DEFAULTS_VERSION) return layout;
-  const base = defaultLayout();
-  const byId = new Map(base.items.map((i) => [i.id, i]));
-  const lineByCode = new Map(base.items.filter((i) => i.line).map((i) => [i.name, i.line]));
-  const have = new Set(layout.items.map((i) => i.id));
-  const items = layout.items.map((it) => {
+  // mechanics placed before the badge feature pick up their employee codes (idempotent, every load)
+  let base = layout;
+  if (base.items.some((i) => i.kind === "mechanic" && !i.code)) {
+    const items = [...base.items];
+    for (let i = 0; i < items.length; i++)
+      if (items[i].kind === "mechanic" && !items[i].code)
+        items[i] = { ...items[i], code: nextMechanicCode(items) };
+    base = { ...base, items };
+  }
+  if ((base.defaults ?? 0) >= DEFAULTS_VERSION) return base;
+  const builtin = defaultLayout();
+  const byId = new Map(builtin.items.map((i) => [i.id, i]));
+  const lineByCode = new Map(builtin.items.filter((i) => i.line).map((i) => [i.name, i.line]));
+  const items = base.items.map((it) => {
     if ((it.id === "hall-upper" || it.id === "hall-lower") && !it.name)
       return { ...it, name: byId.get(it.id)?.name };
+    // the company sign wall is back at the entrance; an area sign parked there moves onto the lawn
+    if (it.id === "sign-main" && it.kind === "areaSign") return { ...byId.get("sign-area")! };
     // the finished-goods racks follow the built-in placement: long side along the room
     if ((it.id === "fg-rack-1" || it.id === "fg-rack-2") && byId.has(it.id)) return { ...byId.get(it.id)! };
     if (isMachineKind(it.kind) && it.line === undefined && lineByCode.has(it.name))
       return { ...it, line: lineByCode.get(it.name) };
     return it;
   });
-  for (const id of ["sign-main", "room-test", "room-office-w", "room-office-e", "canteen", "fg-rack-1", "fg-rack-2"]) {
+  const placed = new Set(items.map((i) => i.id));
+  for (const id of ["sign-main", "sign-area", "room-test", "room-office-w", "room-office-e", "canteen", "fg-rack-1", "fg-rack-2"]) {
     const add = byId.get(id);
-    if (add && !have.has(id)) items.push(add);
+    if (add && !placed.has(id)) {
+      items.push(add);
+      placed.add(id);
+    }
   }
-  return { ...layout, items, defaults: DEFAULTS_VERSION };
+  return { ...base, items, defaults: DEFAULTS_VERSION };
 }
 
+/** The editor starts from the built-in default plant; the saved SQLite copy arrives via syncLayoutFromServer. */
 function loadLayout(): FactoryLayout {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = parseLayout(JSON.parse(raw));
-      if (parsed) return upgradeLayout(parsed);
-    }
-  } catch {
-    // unreadable or blocked storage: fall through to the default plant
-  }
   return defaultLayout();
 }
 
@@ -275,9 +304,23 @@ export function parseLayout(data: any): FactoryLayout | null {
       item.d = resize === "both" ? Math.max(min, Number(it.d) || spec.d) : spec.d;
       if (isMultiStorey(it.kind) && Number(it.floors) >= 1)
         item.floors = Math.min(MAX_FLOORS, Math.round(Number(it.floors)));
+      if (isFlatArea(it.kind) && Number.isFinite(Number(it.layer)))
+        item.layer = Math.min(MAX_LAYER, Math.max(0, Math.round(Number(it.layer))));
     }
-    if (typeof it.name === "string" && it.name) item.name = it.name.slice(0, 40);
+        if (typeof it.name === "string" && it.name) item.name = it.name.slice(0, 40);
+        if (typeof it.code === "string" && it.code) item.code = it.code.slice(0, 12);
     if (isMachineKind(it.kind) && Number(it.line) >= 1) item.line = Math.min(99, Math.round(Number(it.line)));
+    // forklift driving circuit: clamped world waypoints, at most 100 per vehicle
+    if (it.kind === "forklift" && Array.isArray(it.route)) {
+      const route = (it.route as any[])
+        .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.z)))
+        .slice(0, 100)
+        .map((p) => ({
+          x: Math.max(-LAND.w / 2, Math.min(LAND.w / 2, Number(p.x))),
+          z: Math.max(-LAND.d / 2, Math.min(LAND.d / 2, Number(p.z))),
+        }));
+      if (route.length) item.route = route;
+    }
     // layouts saved before machine codes became MC-xxx used zone prefixes such as A-001
     if (isMachineKind(it.kind) && item.name) {
       const old = /^[A-K]-(\d{3})$/.exec(item.name);
@@ -298,11 +341,14 @@ export function parseLayout(data: any): FactoryLayout | null {
     staff: { day: n(data.staff?.day, DEFAULT_STAFF.day), night: n(data.staff?.night, DEFAULT_STAFF.night) },
     machinesPerWorker: Math.min(4, Math.max(1, n(data.machinesPerWorker, 1))),
     defaults: n(data.defaults, 0),
+    groundColor: isHexColor(data.groundColor) ? data.groundColor : DEFAULT_GROUND_COLOR,
   };
 }
 
 type FactoryState = FactoryLayout & {
   selectedId: string | null;
+  /** Every selected item; selectedId is the primary one (inspector panel, rotate). */
+  selectedIds: string[];
   /** Catalog item waiting to be placed with the next click, or null in select mode. */
   placing: ItemKind | null;
   shift: Shift;
@@ -318,30 +364,40 @@ type FactoryState = FactoryLayout & {
   past: FactoryItem[][];
   future: FactoryItem[][];
   select: (id: string | null) => void;
+  /** Select several items at once (rubber-band on the ground); the first becomes primary. */
+  selectMany: (ids: string[]) => void;
   setPlacing: (kind: ItemKind | null) => void;
   setShift: (shift: Shift) => void;
   setShowRoof: (show: boolean) => void;
   setAnimate: (on: boolean) => void;
   setView: (view: "3d" | "plan") => void;
+  /** Repaint the site ground. */
+  setGroundColor: (color: string) => void;
   setInspect: (id: string | null) => void;
   focusOn: (x: number, z: number) => void;
   add: (kind: ItemKind, x: number, z: number, rot?: number) => void;
   remove: (id: string) => void;
+  /** Delete several items at once (a multi-selection). */
+  removeMany: (ids: string[]) => void;
   /** Move without recording history (while dragging); call commit() when the drag ends. */
   moveLive: (id: string, x: number, z: number) => void;
   /** Move several items at once without history (a hall dragged together with its machines). */
   moveManyLive: (moves: Record<string, { x: number; z: number }>) => void;
   commit: (before: FactoryItem[]) => void;
   rotate: (id: string) => void;
-  patch: (
-    id: string,
-    change: Partial<Pick<FactoryItem, "x" | "z" | "w" | "d" | "name" | "floors" | "line">>,
-  ) => void;
+    patch: (
+      id: string,
+      change: Partial<Pick<FactoryItem, "x" | "z" | "w" | "d" | "name" | "code" | "floors" | "line" | "layer" | "route">>,
+    ) => void;
+  /** Move one forklift route waypoint while it is being dragged; commit afterwards. */
+  patchRouteLive: (id: string, index: number, x: number, z: number) => void;
   setStaff: (shift: Shift, count: number) => void;
   setMachinesPerWorker: (n: number) => void;
   undo: () => void;
   redo: () => void;
   reset: () => void;
+  /** Remove every item so the user can lay out the plant from scratch. */
+  clearAll: () => void;
   load: (layout: FactoryLayout) => void;
 };
 
@@ -365,6 +421,7 @@ export const useFactory = create<FactoryState>((set, get) => {
   return {
     ...loadLayout(),
     selectedId: null,
+    selectedIds: [],
     placing: null,
     shift: "day",
     showRoof: false,
@@ -374,12 +431,14 @@ export const useFactory = create<FactoryState>((set, get) => {
     focus: null,
     past: [],
     future: [],
-    select: (id) => set({ selectedId: id }),
-    setPlacing: (kind) => set({ placing: kind, selectedId: kind ? null : get().selectedId }),
+    select: (id) => set({ selectedId: id, selectedIds: id ? [id] : [] }),
+    selectMany: (ids) => set({ selectedIds: ids, selectedId: ids[0] ?? null }),
+    setPlacing: (kind) => set({ placing: kind, selectedId: kind ? null : get().selectedId, selectedIds: kind ? [] : get().selectedIds }),
     setShift: (shift) => set({ shift }),
     setShowRoof: (showRoof) => set({ showRoof }),
     setAnimate: (animate) => set({ animate }),
     setView: (view) => set({ view }),
+    setGroundColor: (groundColor) => set({ groundColor }),
     setInspect: (inspectId) => set({ inspectId }),
     focusOn: (x, z) => set((s) => ({ focus: { x, z, n: (s.focus?.n ?? 0) + 1 } })),
     add: (kind, x, z, rot = 0) => {
@@ -390,18 +449,37 @@ export const useFactory = create<FactoryState>((set, get) => {
         x: snap(x, step),
         z: snap(z, step),
         rot,
+        // a fresh flat area lands on the top layer so it draws over existing pads and roads
+        ...(isFlatArea(kind) ? { layer: MAX_LAYER } : {}),
         ...(isStructureKind(kind)
-          ? { w: STRUCTURES[kind].w, d: STRUCTURES[kind].d }
+          ? {
+              w: STRUCTURES[kind].w,
+              d: STRUCTURES[kind].d,
+              // a freshly placed mechanic gets the next free employee badge number
+              ...(kind === "mechanic" ? { code: nextMechanicCode(get().items) } : {}),
+            }
           : { name: nextMachineCode(get().items) }),
       });
-      edit([...get().items, item], { selectedId: item.id });
+      edit([...get().items, item], { selectedId: item.id, placing: null });
     },
     remove: (id) => {
       if (!get().items.some((i) => i.id === id)) return;
       edit(
         get().items.filter((i) => i.id !== id),
-        { selectedId: get().selectedId === id ? null : get().selectedId },
+        {
+          selectedId: get().selectedId === id ? null : get().selectedId,
+          selectedIds: get().selectedIds.filter((s) => s !== id),
+        },
       );
+    },
+    removeMany: (ids) => {
+      const kill = new Set(ids);
+      const next = get().items.filter((i) => !kill.has(i.id));
+      if (next.length === get().items.length) return;
+      edit(next, {
+        selectedId: get().selectedId && kill.has(get().selectedId) ? null : get().selectedId,
+        selectedIds: [],
+      });
     },
     moveLive: (id, x, z) =>
       set((s) => ({
@@ -429,9 +507,19 @@ export const useFactory = create<FactoryState>((set, get) => {
           if (change.d !== undefined) next.d = Math.min(LAND.d, Math.max(min, Math.round(change.d) || min));
           if (next.floors !== undefined)
             next.floors = Math.min(MAX_FLOORS, Math.max(1, Math.round(next.floors) || 1));
+          if (next.layer !== undefined)
+            next.layer = Math.min(MAX_LAYER, Math.max(0, Math.round(next.layer) || 0));
           return clampToLand(next);
         }),
       ),
+    patchRouteLive: (id, index, x, z) =>
+      set((s) => ({
+        items: s.items.map((i) =>
+          i.id === id && i.route?.[index]
+            ? { ...i, route: i.route.map((p, j) => (j === index ? { x, z } : p)) }
+            : i,
+        ),
+      })),
     setStaff: (shift, count) =>
       set((s) => ({ staff: { ...s.staff, [shift]: Math.max(0, Math.min(9999, Math.round(count) || 0)) } })),
     setMachinesPerWorker: (n) => set({ machinesPerWorker: Math.min(4, Math.max(1, Math.round(n) || 1)) }),
@@ -439,20 +527,23 @@ export const useFactory = create<FactoryState>((set, get) => {
       set((s) => {
         const prev = s.past[s.past.length - 1];
         if (!prev) return s;
-        return { items: prev, past: s.past.slice(0, -1), future: [s.items, ...s.future], selectedId: null };
+        return { items: prev, past: s.past.slice(0, -1), future: [s.items, ...s.future], selectedId: null, selectedIds: [] };
       }),
     redo: () =>
       set((s) => {
         const next = s.future[0];
         if (!next) return s;
-        return { items: next, past: [...s.past, s.items], future: s.future.slice(1), selectedId: null };
+        return { items: next, past: [...s.past, s.items], future: s.future.slice(1), selectedId: null, selectedIds: [] };
       }),
+    clearAll: () => edit([], { selectedId: null, selectedIds: [], placing: null }),
     reset: () => {
       const d = defaultLayout();
       edit(d.items, {
         staff: d.staff,
         machinesPerWorker: d.machinesPerWorker,
+        groundColor: d.groundColor,
         selectedId: null,
+        selectedIds: [],
         placing: null,
       });
     },
@@ -461,7 +552,9 @@ export const useFactory = create<FactoryState>((set, get) => {
       edit(layout.items, {
         staff: layout.staff,
         machinesPerWorker: layout.machinesPerWorker,
+        groundColor: layout.groundColor ?? DEFAULT_GROUND_COLOR,
         selectedId: null,
+        selectedIds: [],
         placing: null,
       });
     },
@@ -477,25 +570,69 @@ export const currentLayout = (): FactoryLayout => {
     staff: s.staff,
     machinesPerWorker: s.machinesPerWorker,
     defaults: DEFAULTS_VERSION,
+    groundColor: s.groundColor,
   };
 };
 
-// Save to this browser only (works offline). Skipped while dragging thanks to the debounce.
-if (typeof window !== "undefined") {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  useFactory.subscribe((s, prev) => {
-    if (s.items === prev.items && s.staff === prev.staff && s.machinesPerWorker === prev.machinesPerWorker)
-      return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(currentLayout()));
-      } catch {
-        // storage full or blocked: the layout simply is not persisted
+// Saves are manual only: the Save button on /factory calls saveNow() below.
+// No autosave — a stale tab must never be able to overwrite the stored layout by itself.
+
+/** Push a layout JSON to the server copy (SQLite); failures are logged so a dead server is not silent. */
+const saveLayoutToServer = (json: string): void => {
+  void fetch("/api/factory-layout", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: json,
+  })
+    .then((res) => {
+      if (!res.ok) console.warn("factory layout: server refused the save (" + res.status + ")");
+    })
+    .catch(() => console.warn("factory layout: server unreachable, layout not saved"));
+};
+
+/** Save the current layout to SQLite right away (the Save button is the only writer). */
+export const saveNow = async (): Promise<boolean> => {
+  try {
+    const res = await fetch("/api/factory-layout", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(currentLayout()),
+    });
+    if (!res.ok) console.warn("factory layout: server refused the save (" + res.status + ")");
+    return res.ok;
+  } catch {
+    console.warn("factory layout: server unreachable, layout not saved");
+    return false;
+  }
+};
+
+let synced = false;
+
+/**
+ * Pull the saved layout from SQLite once per page load: the server copy wins, and when the server
+ * has nothing yet the current layout seeds it. Retries briefly so a dev-server restart mid-load
+ * does not leave the editor on the empty default plant; offline it just runs in memory.
+ */
+export const syncLayoutFromServer = async (): Promise<void> => {
+  if (synced) return;
+  synced = true;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("/api/factory-layout");
+      if (!res.ok) throw new Error(String(res.status));
+      const body = (await res.json()) as { layout: FactoryLayout | null };
+      if (body.layout) {
+        useFactory.getState().load(body.layout);
+      } else {
+        saveLayoutToServer(JSON.stringify(currentLayout()));
       }
-    }, 300);
-  });
-}
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  console.warn("factory layout: could not reach the server, showing the default plant");
+};
 
 /** Machines in a stable order, plus which of them are staffed in the given shift. */
 export function staffing(items: FactoryItem[], staff: number, machinesPerWorker: number) {

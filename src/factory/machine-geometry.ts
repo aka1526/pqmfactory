@@ -88,6 +88,37 @@ function parts(kind: MachineKind): BufferGeometry[] {
         box(w * 0.98, 0.07, d * 0.56, 0, 2.03, -d * 0.22, color),
         ...panel(w * 0.37, 1.35, d * 0.5, 0.5),
       ];
+    case "barfeed":
+      // bar feeder for a CNC lathe: long white magazine on two steel legs, the bar exits on the +x end
+      {
+        const steel = "#4A5361";
+        return [
+          ...[-w * 0.36, w * 0.36].flatMap((x) => [
+            slab(0.5, 0.04, 0.5, x, 0.02, 0, steel),
+            slab(0.22, 0.85, 0.3, x, 0.46, 0, steel),
+          ]),
+          slab(w * 0.98, 0.07, 0.42, 0, 0.9, 0, steel),
+          slab(w, 0.3, 0.5, 0, 1.08, 0, BODY),
+          slab(w, 0.1, 0.34, 0, 1.28, 0, "#E3E7F0"),
+          // loading hatches on top
+          slab(0.55, 0.02, 0.16, -w * 0.25, 1.335, 0, "#3A4152"),
+          slab(0.55, 0.02, 0.16, w * 0.22, 1.335, 0, "#3A4152"),
+          // drive cabinet under the magazine
+          slab(0.75, 0.48, 0.4, -0.2, 0.62, 0, steel),
+          slab(0.9, 0.5, 0.4, 0.68, 0.6, 0, "#5B6474"),
+          // operator panel with screen and emergency stop
+          slab(0.34, 0.3, 0.07, w * 0.3, 0.74, 0.29, "#C9CFDA"),
+          slab(0.18, 0.14, 0.02, w * 0.3 + 0.03, 0.77, 0.335, SCREEN),
+          cyl(0.07, 0.03, w * 0.3 - 0.11, 0.76, 0.335, RED, { rx: HALF_PI }),
+          // bar outlet towards the lathe
+          cyl(0.13, 0.3, w / 2 + 0.1, 1.08, 0, "#22262F", { rz: HALF_PI }),
+          // signal tower
+          cyl(0.04, 0.2, -w / 2 + 0.1, 1.43, 0, "#7E889B"),
+          cyl(0.08, 0.08, -w / 2 + 0.1, 1.57, 0, GREEN),
+          cyl(0.08, 0.08, -w / 2 + 0.1, 1.65, 0, "#F2B92B"),
+          cyl(0.08, 0.08, -w / 2 + 0.1, 1.73, 0, RED),
+        ];
+      }
     case "facing":
       return [
         box(w, 0.45, d, 0, 0, 0, DARK),
@@ -196,6 +227,53 @@ function parts(kind: MachineKind): BufferGeometry[] {
         box(0.3, 0.06, 0.22, -0.5, 1.15, d * 0.26, STEEL),
         box(0.3, 0.06, 0.22, 0.5, 1.15, d * 0.26, STEEL),
         ...panel(w * 0.36, 0.9, d * 0.45, 0.46),
+      ];
+    case "cmm":
+      return [
+        // vibration-isolation feet under a granite-base bridge CMM
+        ...[
+          [-w * 0.38, -d * 0.34],
+          [w * 0.38, -d * 0.34],
+          [-w * 0.38, d * 0.34],
+          [w * 0.38, d * 0.34],
+        ].map(([x, z]): BufferGeometry => cyl(0.09, 0.18, x, 0, z, DARK)),
+        box(w * 0.94, 0.5, d * 0.9, 0, 0.18, 0, BODY),
+        // black granite measuring table with a work piece on it
+        box(w * 0.9, 0.12, d * 0.8, 0, 0.68, 0, GLASS),
+        box(0.5, 0.18, 0.4, 0.5, 0.8, 0.2, ORANGE),
+        // two columns and the bridge beam they carry
+        box(0.3, 1.7, 0.45, -w * 0.4, 0.68, 0, BODY),
+        box(0.3, 1.7, 0.45, w * 0.4, 0.68, 0, BODY),
+        box(0.3, 0.1, 0.47, -w * 0.4, 2.28, 0, color),
+        box(0.3, 0.1, 0.47, w * 0.4, 2.28, 0, color),
+        box(w * 0.83, 0.34, 0.4, 0, 2.04, 0, BODY),
+        box(w * 0.83, 0.08, 0.42, 0, 1.96, 0, color),
+        // Z-ram with a touch probe and ruby tip
+        box(0.3, 0.75, 0.34, 0, 1.2, 0, DARK),
+        cyl(0.045, 0.35, 0, 0.9, 0, STEEL),
+        cyl(0.05, 0.06, 0, 0.72, 0, RED),
+        // control cabinet on the front right
+        box(0.52, 1.25, 0.45, w * 0.34, 0.18, d * 0.48, BODY),
+        box(0.38, 0.26, 0.03, w * 0.34, 1.05, d * 0.48 + 0.24, SCREEN),
+      ];
+    case "profile":
+      return [
+        // cabinet base with a dark plinth
+        box(w * 0.92, 0.22, d * 0.9, 0, 0, 0, DARK),
+        box(w * 0.9, 0.95, d * 0.85, 0, 0.22, 0, BODY),
+        box(w * 0.9, 0.06, d * 0.85, 0, 1.17, 0, color),
+        // back column carrying the projector head
+        box(0.28, 1.1, 0.34, 0, 1.2, -d * 0.32, BODY),
+        // big round projection screen facing the operator
+        cyl(0.56, 0.14, 0, 1.75, -d * 0.18, DARK, { rx: HALF_PI }),
+        cyl(0.5, 0.06, 0, 1.75, -d * 0.1, "#D8E4CE", { rx: HALF_PI }),
+        // X-Y measuring stage under the lens, with a work piece
+        box(0.74, 0.1, 0.62, 0, 1.22, d * 0.06, STEEL),
+        box(0.3, 0.1, 0.24, 0.05, 1.32, d * 0.02, ORANGE),
+        ...[-0.3, 0.3].map((x): BufferGeometry => cyl(0.05, 0.16, x, 1.27, d * 0.34, DARK, { rx: HALF_PI })),
+        // lamp house behind the stage
+        box(0.3, 0.3, 0.3, 0, 1.1, -d * 0.06, DARK),
+        ...panel(w * 0.3, 0.55, d * 0.44, 0.42),
       ];
   }
 }

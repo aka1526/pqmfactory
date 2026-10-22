@@ -272,8 +272,49 @@ function pcDesk(w: number, d: number): Part[] {
   ];
 }
 
+/** A passage cut into a wall run: span [a, b] along the wall, top edge at `top` (absolute y). */
+export type WallGap = { a: number; b: number; top: number };
+/** Gaps for each wall of a walled structure, in the structure's local frame. */
+export type WallGaps = { back: WallGap[]; front: WallGap[]; left: WallGap[]; right: WallGap[] };
+
+/**
+ * Split a straight wall run into pieces around door gaps. The run is `len` long and `height` high
+ * with its bottom at `base`; `along` picks the long axis and `at` fixes the other horizontal
+ * coordinate. Gaps are clamped to the run, and each one keeps a lintel from `top` up to the wall top.
+ */
+export function cutRun(
+  len: number,
+  height: number,
+  t: number,
+  base: number,
+  gaps: WallGap[],
+  along: "x" | "z",
+  at: number,
+): { s: [number, number, number]; p: [number, number, number] }[] {
+  const out: { s: [number, number, number]; p: [number, number, number] }[] = [];
+  const piece = (a: number, b: number, y0: number, y1: number) => {
+    if (b - a < 0.01 || y1 - y0 < 0.01) return;
+    const s: [number, number, number] = along === "x" ? [b - a, y1 - y0, t] : [t, y1 - y0, b - a];
+    const p: [number, number, number] =
+      along === "x" ? [(a + b) / 2, (y0 + y1) / 2, at] : [at, (y0 + y1) / 2, (a + b) / 2];
+    out.push({ s, p });
+  };
+  const sorted = gaps
+    .map((g) => ({ a: Math.max(g.a, -len / 2), b: Math.min(g.b, len / 2), top: g.top }))
+    .filter((g) => g.b > g.a + 0.01)
+    .sort((x, y) => x.a - y.a);
+  let cursor = -len / 2;
+  for (const g of sorted) {
+    piece(cursor, g.a, base, base + height);
+    piece(g.a, g.b, Math.min(g.top, base + height), base + height);
+    cursor = Math.max(cursor, g.b);
+  }
+  piece(cursor, len / 2, base, base + height);
+  return out;
+}
+
 /** Parts of a site object for the given footprint (w along x, d along z). */
-export function propParts(kind: StructureKind, w: number, d: number): Part[] {
+export function propParts(kind: StructureKind, w: number, d: number, gaps?: WallGaps): Part[] {
   switch (kind) {
     case "road": {
       const out: Part[] = [{ s: [w, 0.08, d], p: [0, 0.04, 0], c: ASPHALT }];
@@ -418,42 +459,54 @@ export function propParts(kind: StructureKind, w: number, d: number): Part[] {
         out.push({ s: [bay * 0.6, 0.16, 0.02], p: [-w / 2 + (i + 0.5) * bay, 2.3, d / 2 - 0.02], c: "#F1F3F8" });
       return out;
     }
-    case "barfeed": {
-      // bar feeder for a CNC lathe: long white magazine on two steel legs, the bar exits on the +x end
-      const steel = "#4A5361";
+    case "workpieceShelf": {
+      // open steel shelving stocked with machined workpieces: shafts, discs and pallets
       const out: Part[] = [];
-      for (const x of [-w * 0.36, w * 0.36]) {
-        out.push({ s: [0.5, 0.04, 0.5], p: [x, 0.02, 0], c: steel });
-        out.push({ s: [0.22, 0.85, 0.3], p: [x, 0.46, 0], c: steel });
+      const bays = Math.max(2, Math.round(w / 1.3));
+      const bay = w / bays;
+      const levels = [0.55, 1.25, 1.95];
+      for (let i = 0; i <= bays; i++)
+        for (const z of [-d / 2 + 0.05, d / 2 - 0.05])
+          out.push({ s: [0.08, 2.2, 0.08], p: [-w / 2 + i * bay, 1.1, z], c: "#F08A24" });
+      for (const y of levels) {
+        out.push({ s: [w, 0.05, d], p: [0, y, 0], c: "#DCE2EE" });
+        for (const z of [-d / 2 + 0.05, d / 2 - 0.05])
+          out.push({ s: [w, 0.07, 0.05], p: [0, y + 0.06, z], c: "#E2463C" });
+        for (let i = 0; i < bays; i++) {
+          const cx = -w / 2 + (i + 0.5) * bay;
+          const m = (i + Math.round(y * 10)) % 3;
+          if (m === 0) {
+            // long shafts lying along x
+            for (let k = 0; k < 3; k++)
+              out.push({
+                shape: "cyl",
+                s: [0.05, bay * 0.8, 0.05],
+                p: [cx, y + 0.1, -d * 0.25 + k * 0.22],
+                c: k === 1 ? "#9AA4B8" : "#C3CAD8",
+                r: [0, 0, Math.PI / 2],
+              });
+          } else if (m === 1) {
+            // discs and flanges stood on edge
+            for (let k = 0; k < 2; k++)
+              out.push({
+                shape: "cyl",
+                s: [0.16, 0.05, 0.16],
+                p: [cx - 0.25 + k * 0.5, y + 0.16, 0],
+                c: k ? "#B9C3D6" : "#9FB8E8",
+                r: [Math.PI / 2, 0, 0],
+              });
+          } else {
+            // pallet with small finished parts
+            out.push({ s: [bay * 0.8, 0.07, d * 0.7], p: [cx, y + 0.06, 0], c: "#B98A55" });
+            for (let k = 0; k < 4; k++)
+              out.push({
+                s: [0.14, 0.12, 0.14],
+                p: [cx - 0.3 + (k % 2) * 0.6, y + 0.16, -0.18 + Math.floor(k / 2) * 0.36],
+                c: "#D7A86E",
+              });
+          }
+        }
       }
-      out.push(
-        { s: [w * 0.98, 0.07, 0.42], p: [0, 0.9, 0], c: steel },
-        { s: [w, 0.3, 0.5], p: [0, 1.08, 0], c: "#EEF1F6" },
-        { s: [w, 0.1, 0.34], p: [0, 1.28, 0], c: "#E3E7F0" },
-        // loading hatches on top
-        { s: [0.55, 0.02, 0.16], p: [-w * 0.25, 1.335, 0], c: "#3A4152" },
-        { s: [0.55, 0.02, 0.16], p: [w * 0.22, 1.335, 0], c: "#3A4152" },
-        // drive cabinet under the magazine
-        { s: [0.75, 0.48, 0.4], p: [-0.2, 0.62, 0], c: steel },
-        { s: [0.9, 0.5, 0.4], p: [0.68, 0.6, 0], c: "#5B6474" },
-        // operator panel with screen and emergency stop
-        { s: [0.34, 0.3, 0.07], p: [w * 0.3, 0.74, 0.29], c: "#C9CFDA" },
-        { s: [0.18, 0.14, 0.02], p: [w * 0.3 + 0.03, 0.77, 0.335], c: "#16203A" },
-        {
-          shape: "cyl",
-          s: [0.07, 0.03, 0.07],
-          p: [w * 0.3 - 0.11, 0.76, 0.335],
-          c: "#E2463C",
-          r: [HALF_PI, 0, 0],
-        },
-        // bar outlet towards the lathe
-        { shape: "cyl", s: [0.13, 0.3, 0.13], p: [w / 2 + 0.1, 1.08, 0], c: "#22262F", r: [0, 0, HALF_PI] },
-        // signal tower
-        { shape: "cyl", s: [0.04, 0.2, 0.04], p: [-w / 2 + 0.1, 1.43, 0], c: "#7E889B" },
-        { shape: "cyl", s: [0.08, 0.08, 0.08], p: [-w / 2 + 0.1, 1.57, 0], c: "#35D07F" },
-        { shape: "cyl", s: [0.08, 0.08, 0.08], p: [-w / 2 + 0.1, 1.65, 0], c: "#F2B92B" },
-        { shape: "cyl", s: [0.08, 0.08, 0.08], p: [-w / 2 + 0.1, 1.73, 0], c: "#E2463C" },
-      );
       return out;
     }
     case "walkway": {
@@ -554,6 +607,333 @@ export function propParts(kind: StructureKind, w: number, d: number): Part[] {
       }
       return out;
     }
+    case "areaSign": {
+      // tall pole with the blue board on top, like the LINE n signs (the lettered face is
+      // painted by the AreaSign component; this list is the thumbnail/base look)
+      return [
+        { shape: "cyl", s: [0.18, 8, 0.18], p: [0, 4, 0], c: "#8A94A8" },
+        { s: [w, 2.6, 0.3], p: [0, 9.3, 0], c: "#2F55E6" },
+        { shape: "cyl", s: [4, 0.02, 4], p: [0, 0.03, 0], c: "#2F55E6" },
+      ];
+    }
+    case "door": {
+      const H = 2.1;
+      return [
+        // frame
+        { s: [0.1, H, 0.14], p: [-0.55, H / 2 + 0.1, 0], c: "#8E99AD" },
+        { s: [0.1, H, 0.14], p: [0.55, H / 2 + 0.1, 0], c: "#8E99AD" },
+        { s: [1.2, 0.12, 0.14], p: [0, H + 0.05, 0], c: "#8E99AD" },
+        // leaf swung open towards the viewer
+        { s: [0.06, H - 0.12, 0.95], p: [0.5, (H - 0.12) / 2 + 0.1, 0.48], c: "#B98A55" },
+        { s: [0.06, 0.16, 0.06], p: [0.44, 1.02, 0.85], c: "#F2B92B" },
+      ];
+    }
+    case "slideDoor": {
+      // aluminium sliding door: two glazed panels in a top track, the leading one slid open
+      const H = 2.15;
+      const pw = w / 2;
+      const frame = "#B9C2CE";
+      const dark = "#6E7684";
+      const panel = (cx: number, z: number): Part[] => [
+        { s: [0.08, H, 0.07], p: [cx - pw / 2 + 0.04, H / 2 + 0.16, z], c: frame },
+        { s: [0.08, H, 0.07], p: [cx + pw / 2 - 0.04, H / 2 + 0.16, z], c: frame },
+        { s: [pw, 0.08, 0.07], p: [cx, H + 0.12, z], c: frame },
+        { s: [pw, 0.1, 0.07], p: [cx, 0.21, z], c: frame },
+        { s: [pw - 0.2, H - 0.22, 0.03], p: [cx, H / 2 + 0.16, z], c: "#BFD8E8", opacity: 0.5 },
+      ];
+      const bx = w / 4 - pw * 0.45; // leading panel slid 45% open over the fixed one
+      return [
+        { s: [w, 0.1, 0.18], p: [0, H + 0.12, 0], c: dark },
+        { s: [w, 0.06, 0.14], p: [0, 0.13, 0], c: dark },
+        ...panel(-w / 4, -0.045),
+        ...panel(bx, 0.045),
+        { s: [0.05, 0.5, 0.05], p: [bx - pw / 2 + 0.12, 1.05, 0.09], c: dark },
+      ];
+    }
+    case "window":
+      return [
+        { s: [1.8, 0.1, 0.16], p: [0, 0.15, 0], c: "#8E99AD" },
+        { s: [1.8, 0.1, 0.16], p: [0, 1.35, 0], c: "#8E99AD" },
+        { s: [0.1, 1.3, 0.16], p: [-0.85, 0.75, 0], c: "#8E99AD" },
+        { s: [0.1, 1.3, 0.16], p: [0.85, 0.75, 0], c: "#8E99AD" },
+        { s: [0.06, 1.1, 0.13], p: [0, 0.75, 0], c: "#8E99AD" },
+        { s: [0.76, 1, 0.03], p: [-0.41, 0.75, 0], c: "#BFD8E8", opacity: 0.5 },
+        { s: [0.76, 1, 0.03], p: [0.41, 0.75, 0], c: "#BFD8E8", opacity: 0.5 },
+      ];
+    case "ramp": {
+      // solid stepped slope rising towards -z, with amber kerbs on both sides
+      const steps = 8;
+      const out: Part[] = [];
+      for (let i = 0; i < steps; i++) {
+        const hgt = (0.72 * (i + 1)) / steps;
+        out.push({ s: [w, hgt, d / steps], p: [0, hgt / 2, d / 2 - ((i + 0.5) * d) / steps], c: "#9AA4B8" });
+      }
+      const len = Math.hypot(d, 0.72);
+      const slope = Math.atan2(0.72, d);
+      out.push({ s: [0.08, 0.45, len], p: [-w / 2 + 0.05, 0.26, 0], c: "#F2B92B", r: [slope, 0, 0] });
+      out.push({ s: [0.08, 0.45, len], p: [w / 2 - 0.05, 0.26, 0], c: "#F2B92B", r: [slope, 0, 0] });
+      return out;
+    }
+    case "qcTable": {
+      const top = 0.85;
+      return [
+        // stainless top on four legs with a lower shelf
+        { s: [w, 0.07, d], p: [0, top, 0], c: "#9AA4B8" },
+        { s: [0.07, top, 0.07], p: [-w / 2 + 0.1, top / 2, -d / 2 + 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [w / 2 - 0.1, top / 2, -d / 2 + 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [-w / 2 + 0.1, top / 2, d / 2 - 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [w / 2 - 0.1, top / 2, d / 2 - 0.1], c: "#5B6274" },
+        { s: [w - 0.3, 0.05, d - 0.24], p: [0, 0.28, 0], c: "#7E889B" },
+        // task lamp on the left end
+        { shape: "cyl", s: [0.09, 0.5, 0.09], p: [-w / 2 + 0.15, top + 0.25, -d / 2 + 0.15], c: "#5B6274" },
+        { s: [0.05, 0.05, 0.55], p: [-w / 2 + 0.15, top + 0.5, -d / 2 + 0.42], c: "#5B6274", r: [Math.PI / 3, 0, 0] },
+        { s: [0.16, 0.05, 0.3], p: [-w / 2 + 0.15, top + 0.66, -d / 2 + 0.58], c: "#F2B92B", r: [Math.PI / 5, 0, 0] },
+        // parts trays on the right
+        { s: [0.5, 0.09, 0.35], p: [w / 2 - 0.4, top + 0.045, -d / 2 + 0.26], c: "#4A5361" },
+        { s: [0.5, 0.09, 0.35], p: [w / 2 - 0.4, top + 0.045, d / 2 - 0.26], c: "#4A5361" },
+        { s: [0.44, 0.04, 0.3], p: [w / 2 - 0.4, top + 0.1, -d / 2 + 0.26], c: "#C9A26B" },
+        // inspection paperwork in the middle
+        { s: [0.3, 0.02, 0.42], p: [-0.2, top + 0.045, 0.08], c: "#F4F6FB", r: [0, 0.3, 0] },
+      ];
+    }
+    case "packTable": {
+      const top = 0.85;
+      return [
+        { s: [w, 0.07, d], p: [0, top, 0], c: "#C9A26B" },
+        { s: [0.07, top, 0.07], p: [-w / 2 + 0.1, top / 2, -d / 2 + 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [w / 2 - 0.1, top / 2, -d / 2 + 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [-w / 2 + 0.1, top / 2, d / 2 - 0.1], c: "#5B6274" },
+        { s: [0.07, top, 0.07], p: [w / 2 - 0.1, top / 2, d / 2 - 0.1], c: "#5B6274" },
+        { s: [w - 0.3, 0.05, d - 0.24], p: [0, 0.28, 0], c: "#7E889B" },
+        // cartons ready for taping
+        { s: [0.5, 0.4, 0.4], p: [w / 2 - 0.35, top + 0.2, 0], c: "#B98A55" },
+        { s: [0.52, 0.04, 0.06], p: [w / 2 - 0.35, top + 0.41, 0], c: "#D8622F" },
+        { s: [0.4, 0.3, 0.34], p: [w / 2 - 0.35, top + 0.55, 0], c: "#C9A26B" },
+        // tape roll and bubble-wrap roll
+        { shape: "cyl", s: [0.13, 0.09, 0.13], p: [0.1, top + 0.08, -d / 2 + 0.2], c: "#D8622F", r: [Math.PI / 2, 0, 0] },
+        { shape: "cyl", s: [0.26, 0.5, 0.26], p: [-w / 2 + 0.35, top + 0.25, 0.05], c: "#BFD8E8" },
+        // packed cartons on the lower shelf
+        { s: [0.6, 0.35, 0.5], p: [-0.4, 0.48, 0], c: "#B98A55" },
+        { s: [0.5, 0.3, 0.45], p: [0.35, 0.45, 0], c: "#C9A26B" },
+      ];
+    }
+    case "meetingTable": {
+      const top = 0.74;
+      const out: Part[] = [
+        // wooden top on two panel legs
+        { s: [w, 0.06, d], p: [0, top, 0], c: "#B98A55" },
+        { s: [0.08, top, d - 0.3], p: [-w / 2 + 0.35, top / 2, 0], c: "#8E6A42" },
+        { s: [0.08, top, d - 0.3], p: [w / 2 - 0.35, top / 2, 0], c: "#8E6A42" },
+        // papers and a conference phone in the middle
+        { s: [0.3, 0.02, 0.42], p: [-0.35, top + 0.03, 0.12], c: "#F4F6FB", r: [0, 0.25, 0] },
+        { s: [0.3, 0.02, 0.42], p: [0.3, top + 0.03, -0.15], c: "#E7EAF1", r: [0, -0.15, 0] },
+        { s: [0.26, 0.06, 0.26], p: [0, top + 0.06, 0.05], c: "#4A5361", r: [0, 0.4, 0] },
+      ];
+      // six chairs: two per long side and one at each end; (dx, dz) points away from the table
+      const chair = (px: number, pz: number, dx: number, dz: number) => {
+        out.push({ s: [0.44, 0.07, 0.44], p: [px, 0.45, pz], c: "#5B6274" });
+        out.push({ s: [0.07, 0.45, 0.07], p: [px, 0.22, pz], c: "#8E99AD" });
+        out.push({
+          s: [0.44, 0.52, 0.08],
+          p: [px + dx * 0.26, 0.75, pz + dz * 0.26],
+          c: "#5B6274",
+          r: [0, dz ? 0 : Math.PI / 2, 0],
+        });
+      };
+      const sy = d / 2 + 0.34;
+      const sx = w / 2 + 0.34;
+      chair(-0.38, sy, 0, 1);
+      chair(0.38, sy, 0, 1);
+      chair(-0.38, -sy, 0, -1);
+      chair(0.38, -sy, 0, -1);
+      chair(sx, 0, 1, 0);
+      chair(-sx, 0, -1, 0);
+      return out;
+    }
+    case "rollDoor": {
+      const out: Part[] = [
+        { s: [0.12, 3, 0.2], p: [-w / 2 + 0.06, 1.5, 0], c: "#5B6274" },
+        { s: [0.12, 3, 0.2], p: [w / 2 - 0.06, 1.5, 0], c: "#5B6274" },
+        { s: [w, 0.35, 0.24], p: [0, 2.85, 0], c: "#5B6274" },
+        // roller drum under the hood
+        { shape: "cyl", s: [0.22, w - 0.4, 0.22], p: [0, 2.62, 0], c: "#8E99AD", r: [0, 0, Math.PI / 2] },
+      ];
+      // shutter slats hanging from the roller
+      for (let i = 0; i < 13; i++)
+        out.push({ s: [w - 0.3, 0.17, 0.05], p: [0, 0.13 + i * 0.23, 0], c: i % 2 ? "#98A2B4" : "#8E99AD" });
+      return out;
+    }
+    case "floorPad":
+      return [{ s: [w, 0.15, d], p: [0, 0.075, 0], c: "#E7EAF1" }];
+    case "wall1":
+    case "wall2":
+    case "wall3":
+    case "wall4": {
+      // floor slab with one to four walls; the front (+z) stays open until all sides are walled
+      const t = 0.3;
+      const H = 2.4;
+      const left = kind !== "wall1";
+      const right = kind === "wall3" || kind === "wall4";
+      const front = kind === "wall4";
+      const paint = (run: ReturnType<typeof cutRun>): Part[] => run.map((pc) => ({ ...pc, c: "#D5DBE8" }));
+      const out: Part[] = [
+        { s: [w, 0.15, d], p: [0, 0.075, 0], c: "#E7EAF1" },
+        ...paint(cutRun(w, H, t, 0.15, gaps?.back ?? [], "x", -d / 2 + t / 2)),
+      ];
+      if (left) out.push(...paint(cutRun(d - 2 * t, H, t, 0.15, gaps?.left ?? [], "z", -w / 2 + t / 2)));
+      if (right) out.push(...paint(cutRun(d - 2 * t, H, t, 0.15, gaps?.right ?? [], "z", w / 2 - t / 2)));
+      if (front) out.push(...paint(cutRun(w - 2 * t, H, t, 0.15, gaps?.front ?? [], "x", d / 2 - t / 2)));
+      return out;
+    }
+    case "computer":
+      return [
+        { s: [0.2, 0.45, 0.45], p: [-0.33, 0.225, 0.05], c: "#22262F" },
+        { s: [0.02, 0.03, 0.4], p: [-0.22, 0.3, 0.05], c: "#35D07F" },
+        { s: [0.3, 0.03, 0.2], p: [0.25, 0.015, 0], c: "#5B6274" },
+        { shape: "cyl", s: [0.06, 0.3, 0.06], p: [0.25, 0.17, 0], c: "#5B6274" },
+        { s: [0.62, 0.38, 0.04], p: [0.25, 0.53, 0], c: "#22262F" },
+        { s: [0.57, 0.33, 0.02], p: [0.25, 0.53, 0.025], c: "#2F55E6" },
+        { s: [0.45, 0.02, 0.16], p: [0.22, 0.03, 0.33], c: "#7E889B" },
+        { s: [0.07, 0.02, 0.11], p: [0.55, 0.03, 0.35], c: "#7E889B" },
+      ];
+    case "compressor":
+      return [
+        // horizontal receiver tank along x with saddle legs
+        { shape: "cyl", s: [0.55, w - 0.3, 0.55], p: [0, 0.42, 0], c: "#2F55E6", r: [0, 0, Math.PI / 2] },
+        { s: [0.14, 0.18, 0.5], p: [-w / 2 + 0.35, 0.09, 0], c: "#22262F" },
+        { s: [0.14, 0.18, 0.5], p: [w / 2 - 0.35, 0.09, 0], c: "#22262F" },
+        // motor and pump on top
+        { s: [0.5, 0.32, 0.4], p: [-0.15, 0.79, 0], c: "#22262F" },
+        { shape: "cyl", s: [0.36, 0.1, 0.36], p: [-0.15, 0.98, 0], c: "#F08A24" },
+        { shape: "cyl", s: [0.28, 0.3, 0.28], p: [0.28, 0.82, 0], c: "#F08A24" },
+        // switch box, pressure gauge and air outlet
+        { s: [0.14, 0.18, 0.1], p: [0.45, 0.72, 0.22], c: "#F4F6FB" },
+        { shape: "cyl", s: [0.1, 0.05, 0.1], p: [0, 0.72, 0.29], c: "#F4F6FB", r: [Math.PI / 2, 0, 0] },
+        { shape: "cyl", s: [0.06, 0.14, 0.06], p: [w / 2 - 0.25, 0.5, 0.2], c: "#F2B92B", r: [Math.PI / 2, 0, 0] },
+      ];
+    case "airTank": {
+      const out: Part[] = [
+        { shape: "cyl", s: [0.85, 2.1, 0.85], p: [0, 1.25, 0], c: "#8E99AD" },
+        { shape: "sphere", s: [0.85, 0.5, 0.85], p: [0, 2.4, 0], c: "#8E99AD" },
+        { s: [0.66, 0.24, 0.66], p: [0, 0.12, 0], c: "#22262F" },
+      ];
+      // three feet around the base
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        out.push({
+          shape: "cyl",
+          s: [0.07, 0.42, 0.07],
+          p: [Math.cos(a) * 0.32, 0.35, Math.sin(a) * 0.32],
+          c: "#22262F",
+        });
+      }
+      out.push(
+        // valve on the dome, gauge and drain cock
+        { shape: "cyl", s: [0.08, 0.18, 0.08], p: [0.08, 2.66, 0], c: "#F2B92B" },
+        { shape: "cyl", s: [0.12, 0.05, 0.12], p: [-0.12, 2.5, 0.28], c: "#F4F6FB", r: [Math.PI / 3, 0, 0] },
+        { shape: "cyl", s: [0.05, 0.12, 0.05], p: [0, 0.3, 0.44], c: "#F2B92B", r: [Math.PI / 2, 0, 0] },
+      );
+      return out;
+    }
+    case "mdb": {
+      const out: Part[] = [
+        // plinth, body and cap
+        { s: [0.9, 0.1, 0.55], p: [0, 0.05, 0], c: "#22262F" },
+        { s: [0.9, 1.9, 0.5], p: [0, 1.1, 0], c: "#9AA4B8" },
+        { s: [0.95, 0.06, 0.55], p: [0, 2.07, 0], c: "#7E889B" },
+        // hazard stripe around the base
+        { s: [0.92, 0.14, 0.52], p: [0, 0.21, 0], c: "#F2B92B" },
+        // double doors slightly proud of the body
+        { s: [0.41, 1.72, 0.03], p: [-0.215, 1.16, 0.26], c: "#AEB6C6" },
+        { s: [0.41, 1.72, 0.03], p: [0.215, 1.16, 0.26], c: "#AEB6C6" },
+      ];
+      // ventilation louvres at the top of each door
+      for (let i = 0; i < 3; i++) {
+        out.push({ s: [0.3, 0.025, 0.02], p: [-0.215, 1.78 + i * 0.09, 0.28], c: "#5B6274" });
+        out.push({ s: [0.3, 0.025, 0.02], p: [0.215, 1.78 + i * 0.09, 0.28], c: "#5B6274" });
+      }
+      out.push(
+        // door handles meeting at the middle
+        { s: [0.03, 0.5, 0.03], p: [-0.045, 1.15, 0.29], c: "#5B6274" },
+        { s: [0.03, 0.5, 0.03], p: [0.045, 1.15, 0.29], c: "#5B6274" },
+        // meter panel and warning label on the doors
+        { s: [0.26, 0.18, 0.02], p: [-0.215, 1.52, 0.28], c: "#22262F" },
+        { s: [0.22, 0.14, 0.01], p: [-0.215, 1.52, 0.29], c: "#35D07F" },
+        { s: [0.14, 0.14, 0.02], p: [0.215, 1.52, 0.28], c: "#F2B92B" },
+        { s: [0.08, 0.02, 0.03], p: [0.215, 1.5, 0.29], c: "#22262F" },
+      );
+      return out;
+    }
+    case "breaker": {
+      // single-door breaker panel: open door shows rows of breaker switches and a red main
+      const body = "#B9C2CE";
+      const dark = "#5B6274";
+      const out: Part[] = [
+        { s: [w + 0.1, 0.12, d + 0.1], p: [0, 0.06, 0], c: dark },
+        { s: [w, 1.5, d], p: [0, 0.12 + 0.75, 0], c: body },
+        // hazard stripe along the top
+        { s: [w - 0.04, 0.1, 0.02], p: [0, 1.54, d / 2 + 0.01], c: "#F2B92B" },
+        // dark interior poking through the open front
+        { s: [w - 0.1, 1.34, d + 0.02], p: [-0.02, 0.87, 0.01], c: "#2B303B" },
+        // white breaker panel with two rows of switches and the red main
+        { s: [w - 0.2, 1.1, 0.02], p: [-0.02, 0.87, 0.12], c: "#E9ECF3" },
+        { s: [0.08, 0.26, 0.04], p: [-w / 2 + 0.16, 1.15, 0.14], c: "#D9381E" },
+      ];
+      for (let row = 0; row < 2; row++)
+        for (let i = 0; i < 6; i++)
+          out.push({
+            s: [0.06, 0.2, 0.04],
+            p: [-w / 2 + 0.32 + i * 0.075, 1.22 - row * 0.34, 0.14],
+            c: (i + row * 3) % 5 === 2 ? "#E9ECF3" : "#22262F",
+          });
+      // door swung open on the left hinge, with a handle and label
+      out.push(
+        { s: [w, 1.5, 0.03], p: [-w / 2 - 0.18, 0.87, d / 2 + 0.1], c: body, r: [0, 1.0, 0] },
+        { s: [0.05, 0.3, 0.04], p: [w / 2 - 0.3, 0.87, d / 2 + 0.18], c: dark, r: [0, 1.0, 0] },
+        { s: [0.16, 0.1, 0.02], p: [0, 1.44, d / 2 + 0.19], c: "#F4F6FB", r: [0, 1.0, 0] },
+      );
+      // conduit stub on top
+      out.push({ shape: "cyl", s: [0.05, 0.26, 0.05], p: [w / 4, 1.75, 0], c: dark });
+      return out;
+    }
+    case "extinguisher":
+      return [
+        // red cylinder on a black base with a white label band
+        { s: [0.3, 0.08, 0.3], p: [0, 0.04, 0], c: "#22262F" },
+        { shape: "cyl", s: [0.28, 0.62, 0.28], p: [0, 0.44, 0], c: "#D9381E" },
+        { shape: "sphere", s: [0.28, 0.2, 0.28], p: [0, 0.78, 0], c: "#D9381E" },
+        { s: [0.29, 0.12, 0.29], p: [0, 0.42, 0], c: "#F4F6FB" },
+        // neck and brass valve with squeeze lever
+        { shape: "cyl", s: [0.09, 0.12, 0.09], p: [0, 0.9, 0], c: "#22262F" },
+        { shape: "cyl", s: [0.11, 0.07, 0.11], p: [0, 0.98, 0], c: "#F2B92B" },
+        { s: [0.14, 0.025, 0.07], p: [0, 1.03, 0.01], c: "#22262F" },
+        { s: [0.03, 0.05, 0.05], p: [0, 1.06, -0.03], c: "#22262F" },
+        // pressure gauge on the front
+        { shape: "cyl", s: [0.07, 0.04, 0.07], p: [0, 0.92, 0.07], c: "#F4F6FB", r: [Math.PI / 2, 0, 0] },
+        // hose running down the side to the nozzle
+        { shape: "cyl", s: [0.035, 0.3, 0.035], p: [-0.16, 0.82, 0.05], c: "#22262F", r: [0.25, 0, -0.15] },
+        { shape: "cone", s: [0.07, 0.18, 0.07], p: [-0.21, 0.63, 0.08], c: "#22262F", r: [0.5, 0, 0] },
+      ];
+    case "fireCabinet": {
+      // red extinguisher cabinet: open front shows the bottle, door swung out to the right
+      const out: Part[] = [
+        { s: [w + 0.08, 0.08, d + 0.08], p: [0, 0.04, 0], c: "#8E2F23" },
+        { s: [w, 0.66, d], p: [0, 0.41, 0], c: "#C8342A" },
+        // recessed dark interior poking through the open front
+        { s: [w - 0.12, 0.52, d + 0.02], p: [-0.03, 0.4, 0.01], c: "#3A2A28" },
+        // white label band across the top
+        { s: [w - 0.08, 0.07, 0.02], p: [0, 0.71, d / 2 + 0.01], c: "#F4F6FB" },
+        // extinguisher bottle in the recess
+        { shape: "cyl", s: [0.15, 0.42, 0.15], p: [-0.05, 0.36, 0], c: "#D9381E" },
+        { shape: "sphere", s: [0.15, 0.12, 0.15], p: [-0.05, 0.6, 0], c: "#D9381E" },
+        { s: [0.14, 0.05, 0.05], p: [-0.02, 0.65, 0], c: "#22262F" },
+        { shape: "cyl", s: [0.035, 0.16, 0.035], p: [-0.16, 0.52, 0.05], c: "#22262F", r: [0.25, 0, -0.15] },
+        // door swung open on the right hinge, with a white plate
+        { s: [w, 0.66, 0.03], p: [w / 2 + 0.14, 0.41, d / 2 + 0.06], c: "#C8342A", r: [0, -1.05, 0] },
+        { s: [w - 0.18, 0.1, 0.02], p: [w / 2 + 0.14, 0.47, d / 2 + 0.075], c: "#F4F6FB", r: [0, -1.05, 0] },
+      ];
+      return out;
+    }
     default:
       return [];
   }
@@ -604,6 +984,14 @@ export function previewParts(kind: StructureKind): Part[] {
         { s: [7, 0.36, 0.06], p: [0.5, 1.75, -0.65], c: "#E8C766" },
         { shape: "cyl", s: [1.5, 0.06, 1.5], p: [-5.2, 2.2, -0.65], c: "#E8C766", r: [Math.PI / 2, 0, 0] },
         ...propParts("companysign", 14, 2.4),
+      ];
+    case "areaSign":
+      return [
+        { shape: "cyl", s: [0.4, 4.5, 0.4], p: [-7, 2.25, 0], c: "#7E889B" },
+        { shape: "cyl", s: [0.4, 4.5, 0.4], p: [7, 2.25, 0], c: "#7E889B" },
+        { s: [14, 2.6, 0.4], p: [0, 4.2, 0], c: "#F4F6FB" },
+        { s: [14, 0.4, 0.42], p: [0, 5.2, 0], c: "#2F55E6" },
+        { s: [14, 0.4, 0.42], p: [0, 3.2, 0], c: "#2F55E6" },
       ];
     default:
       return [];

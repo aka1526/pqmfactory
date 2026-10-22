@@ -3,6 +3,7 @@ import { tr } from "@/lib/i18n";
 /** CNC machine families on the shop floor. */
 export type MachineKind =
   | "lathe"
+  | "barfeed"
   | "drill"
   | "planer"
   | "facing"
@@ -10,7 +11,9 @@ export type MachineKind =
   | "welding"
   | "cutting"
   | "grinding"
-  | "polishing";
+  | "polishing"
+  | "cmm"
+  | "profile";
 
 /** Buildings and site areas that machines stand in or next to. */
 export type StructureKind =
@@ -29,9 +32,29 @@ export type StructureKind =
   | "fence"
   | "shelf"
   | "shelfMulti"
-  | "barfeed"
+  | "workpieceShelf"
   | "walkway"
+  | "areaSign"
   | "companysign"
+  | "door"
+  | "slideDoor"
+  | "window"
+  | "ramp"
+  | "qcTable"
+  | "packTable"
+  | "rollDoor"
+  | "floorPad"
+  | "wall1"
+  | "wall2"
+  | "wall3"
+  | "wall4"
+  | "computer"
+  | "compressor"
+  | "airTank"
+  | "mdb"
+  | "breaker"
+  | "extinguisher"
+  | "fireCabinet"
   // people and office furniture
   | "workerM"
   | "workerF"
@@ -41,6 +64,7 @@ export type StructureKind =
   | "deskworker"
   | "pcdesk"
   | "workdesk"
+  | "meetingTable"
   | "copier";
 
 export type ItemKind = MachineKind | StructureKind;
@@ -54,7 +78,7 @@ export type MachineSpec = {
   /** Height of the status lamp above the floor. */
   top: number;
   color: string;
-  /** How many of this family the plant has by default. The nine defaults add up to 339. */
+  /** How many of this family the plant has by default. The families add up to 359. */
   count: number;
 };
 
@@ -67,6 +91,15 @@ export const MACHINES: Record<MachineKind, MachineSpec> = {
     top: 2.1,
     color: "#2F55E6",
     count: 85,
+  },
+  barfeed: {
+    kind: "barfeed",
+    label: tr("CNC 바 피더", "CNC bar feeder", "บาร์ฟีดเดอร์ CNC"),
+    w: 4.2,
+    d: 0.8,
+    top: 1.9,
+    color: "#2AA198",
+    count: 20,
   },
   facing: {
     kind: "facing",
@@ -139,6 +172,24 @@ export const MACHINES: Record<MachineKind, MachineSpec> = {
     top: 2,
     color: "#C2418C",
     count: 18,
+  },
+  cmm: {
+    kind: "cmm",
+    label: tr("3차원 측정기", "CMM (coordinate measuring)", "เครื่องวัดสามมิติ CMM"),
+    w: 2.8,
+    d: 1.8,
+    top: 2.4,
+    color: "#38BDF8",
+    count: 0,
+  },
+  profile: {
+    kind: "profile",
+    label: tr("프로파일 프로젝터", "Profile projector", "เครื่องฉายโปรไฟล์"),
+    w: 1.6,
+    d: 1.4,
+    top: 2.2,
+    color: "#D946EF",
+    count: 0,
   },
 };
 
@@ -309,17 +360,6 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     group: "site",
     resize: "length",
   },
-  barfeed: {
-    kind: "barfeed",
-    label: tr("CNC 바 피더", "CNC bar feeder", "บาร์ฟีดเดอร์ CNC"),
-    w: 4.2,
-    d: 0.8,
-    h: 1.8,
-    color: "#EEF1F6",
-    roof: "#4A5361",
-    group: "site",
-    resize: "none",
-  },
   walkway: {
     kind: "walkway",
     label: tr("녹색 보행로", "Green walkway", "ทางเดินสีเขียว"),
@@ -329,6 +369,28 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     color: "#2FA35A",
     roof: "#2FA35A",
     group: "site",
+  },
+  areaSign: {
+    kind: "areaSign",
+    label: tr("구역 표지판", "Area sign", "ป้ายบอกพื้นที่"),
+    w: 6,
+    d: 0.3,
+    h: 8,
+    color: "#2F55E6",
+    roof: "#2F55E6",
+    group: "site",
+    resize: "length",
+  },
+  workpieceShelf: {
+    kind: "workpieceShelf",
+    label: tr("가공품 랙", "Workpiece shelf", "ชั้นวางชิ้นงาน"),
+    w: 4,
+    d: 1.2,
+    h: 2.2,
+    color: "#F08A24",
+    roof: "#E2463C",
+    group: "site",
+    resize: "length",
   },
   companysign: {
     kind: "companysign",
@@ -437,6 +499,18 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     resize: "none",
     section: "furniture",
   },
+  meetingTable: {
+    kind: "meetingTable",
+    label: tr("회의 테이블", "Meeting table (6 seats)", "โต๊ะประชุม 6 ที่นั่ง"),
+    w: 2.6,
+    d: 1.4,
+    h: 0.8,
+    color: "#B98A55",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+    section: "furniture",
+  },
   copier: {
     kind: "copier",
     label: tr("복사기", "Photocopier", "เครื่องถ่ายเอกสาร"),
@@ -449,6 +523,212 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     resize: "none",
     section: "furniture",
   },
+  door: {
+    kind: "door",
+    label: tr("문", "Door", "ประตู"),
+    w: 1.2,
+    d: 0.35,
+    h: 2.2,
+    color: "#B98A55",
+    roof: "#8E99AD",
+    group: "site",
+    resize: "none",
+  },
+  slideDoor: {
+    kind: "slideDoor",
+    label: tr("알루미늄 미닫이문", "Aluminium sliding door", "ประตูบานเลื่อนอลูมิเนียม"),
+    w: 3.6,
+    d: 0.2,
+    h: 2.4,
+    color: "#B9C2CE",
+    roof: "#6E7684",
+    group: "site",
+    resize: "length",
+  },
+  window: {
+    kind: "window",
+    label: tr("창문", "Window", "หน้าต่าง"),
+    w: 1.8,
+    d: 0.3,
+    h: 1.5,
+    color: "#BFD8E8",
+    roof: "#8E99AD",
+    group: "site",
+    resize: "none",
+  },
+  ramp: {
+    kind: "ramp",
+    label: tr("경사로", "Ramp", "ทางลาด"),
+    w: 2.4,
+    d: 3.6,
+    h: 0.8,
+    color: "#9AA4B8",
+    roof: "#F2B92B",
+    group: "site",
+  },
+  qcTable: {
+    kind: "qcTable",
+    label: tr("검사 테이블", "Inspection table", "โต๊ะตรวจงาน"),
+    w: 2.4,
+    d: 0.9,
+    h: 1,
+    color: "#9AA4B8",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+    section: "furniture",
+  },
+  packTable: {
+    kind: "packTable",
+    label: tr("포장 테이블", "Packing table", "โต๊ะแพ็คกิ้ง"),
+    w: 2.4,
+    d: 0.9,
+    h: 1,
+    color: "#C9A26B",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+    section: "furniture",
+  },
+  rollDoor: {
+    kind: "rollDoor",
+    label: tr("쉐터 문", "Roll-up door", "ประตูม้วนขึ้น"),
+    w: 3.6,
+    d: 0.3,
+    h: 3,
+    color: "#8E99AD",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+  },
+  floorPad: {
+    kind: "floorPad",
+    label: tr("바닥 (벽 없음)", "Floor pad, no walls", "พื้นปูไม่มีผนัง"),
+    w: 8,
+    d: 6,
+    h: 0.3,
+    color: "#E7EAF1",
+    roof: "#E7EAF1",
+    group: "site",
+  },
+  wall1: {
+    kind: "wall1",
+    label: tr("벽 1면", "Walls, one side", "ผนังด้านเดียว"),
+    w: 8,
+    d: 6,
+    h: 2.4,
+    color: "#D5DBE8",
+    roof: "#D5DBE8",
+    group: "site",
+  },
+  wall2: {
+    kind: "wall2",
+    label: tr("벽 2면", "Walls, two sides", "ผนัง 2 ด้าน"),
+    w: 8,
+    d: 6,
+    h: 2.4,
+    color: "#D5DBE8",
+    roof: "#D5DBE8",
+    group: "site",
+  },
+  wall3: {
+    kind: "wall3",
+    label: tr("벽 3면", "Walls, three sides", "ผนัง 3 ด้าน"),
+    w: 8,
+    d: 6,
+    h: 2.4,
+    color: "#D5DBE8",
+    roof: "#D5DBE8",
+    group: "site",
+  },
+  wall4: {
+    kind: "wall4",
+    label: tr("벽 4면", "Walls, four sides", "ผนัง 4 ด้าน"),
+    w: 8,
+    d: 6,
+    h: 2.4,
+    color: "#D5DBE8",
+    roof: "#D5DBE8",
+    group: "site",
+  },
+  computer: {
+    kind: "computer",
+    label: tr("컴퓨터", "Desktop computer", "คอมพิวเตอร์"),
+    w: 1,
+    d: 0.6,
+    h: 0.75,
+    color: "#22262F",
+    roof: "#2F55E6",
+    group: "site",
+    resize: "none",
+    section: "furniture",
+  },
+  compressor: {
+    kind: "compressor",
+    label: tr("에어 컴프레서", "Air compressor", "เครื่องปั้มลม"),
+    w: 1.8,
+    d: 0.7,
+    h: 1.25,
+    color: "#2F55E6",
+    roof: "#22262F",
+    group: "site",
+    resize: "none",
+  },
+  airTank: {
+    kind: "airTank",
+    label: tr("에어 탱크", "Air receiver tank", "ถังเก็บลม"),
+    w: 1,
+    d: 1,
+    h: 2.7,
+    color: "#8E99AD",
+    roof: "#22262F",
+    group: "site",
+    resize: "none",
+  },
+  mdb: {
+    kind: "mdb",
+    label: tr("MDB 분전반", "MDB power board", "ตู้ MDB ไฟฟ้า"),
+    w: 1,
+    d: 0.6,
+    h: 2.2,
+    color: "#9AA4B8",
+    roof: "#22262F",
+    group: "site",
+    resize: "none",
+  },
+  breaker: {
+    kind: "breaker",
+    label: tr("브레이커 분전반", "Breaker panel", "ตู้เบรกเกอร์ไฟฟ้า"),
+    w: 0.8,
+    d: 0.45,
+    h: 1.7,
+    color: "#B9C2CE",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+  },
+  extinguisher: {
+    kind: "extinguisher",
+    label: tr("소화기", "Fire extinguisher", "ถังดับเพลิง"),
+    w: 0.4,
+    d: 0.4,
+    h: 0.95,
+    color: "#D9381E",
+    roof: "#22262F",
+    group: "site",
+    resize: "none",
+  },
+  fireCabinet: {
+    kind: "fireCabinet",
+    label: tr("소화기 캐비닛", "Fire extinguisher cabinet", "ตู้ถังดับเพลิง"),
+    w: 0.5,
+    d: 0.35,
+    h: 0.8,
+    color: "#C8342A",
+    roof: "#8E2F23",
+    group: "site",
+    resize: "none",
+  },
 };
 
 export const STRUCTURE_KINDS = Object.keys(STRUCTURES) as StructureKind[];
@@ -460,6 +740,13 @@ export const PEOPLE_KINDS = STRUCTURE_KINDS.filter((k) => STRUCTURES[k].section 
 export const FURNITURE_KINDS = STRUCTURE_KINDS.filter((k) => STRUCTURES[k].section === "furniture");
 /** Small site object (road, tree, car ...), as opposed to a building or area. */
 export const isSiteProp = (k: string) => (STRUCTURES as Record<string, StructureSpec>)[k]?.group === "site";
+
+/** Flat ground areas that can overlap; the stacking order decides which one draws on top. */
+export const FLAT_AREAS: StructureKind[] = ["parking", "road", "walkway", "floorPad"];
+export const isFlatArea = (k: string): k is (typeof FLAT_AREAS)[number] =>
+  FLAT_AREAS.includes(k as StructureKind);
+/** Highest stacking layer of a flat area (0 is the ground). */
+export const MAX_LAYER = 8;
 export const resizeOf = (k: StructureKind) => STRUCTURES[k].resize ?? "both";
 
 /** Kinds drawn as a glazed multi-storey block with a rooftop sign. */

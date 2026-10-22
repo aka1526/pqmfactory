@@ -4,7 +4,7 @@ import { isMachineKind, MACHINES, type MachineKind } from "@/factory/catalog";
 import { clockTime, useFaults, type RepairTicket } from "@/factory/faults";
 import { plantName, plantOfLine, staffing, useFactory, type FactoryItem, type Shift } from "@/factory/store";
 import { tr } from "@/lib/i18n";
-import { isLunchBreak } from "@/lib/worktime";
+import { isPlantBreak } from "@/lib/worktime";
 
 /**
  * Daily production figures for one machine.
@@ -42,6 +42,10 @@ const JOBS: Record<MachineKind, [string, string][]> = {
     [tr("핀 선삭 (PIN MALE)", "Pin turning (PIN MALE)", "กลึงพิน PIN MALE"), "PM"],
     [tr("부싱 선삭", "Bushing turning", "กลึงบุชชิ่ง"), "BS"],
   ],
+  barfeed: [
+    [tr("봉재 공급", "Bar stock feeding", "ป้อนเหล็กเส้น"), "BF"],
+    [tr("재료 자동 공급", "Auto material feed", "ป้อนวัสดุอัตโนมัติ"), "AF"],
+  ],
   facing: [
     [tr("플랜지 면삭", "Flange facing", "ปาดหน้าแปลน"), "FL"],
     [tr("하우징 면삭", "Housing facing", "ปาดหน้าเฮาส์ซิ่ง"), "HS"],
@@ -74,11 +78,20 @@ const JOBS: Record<MachineKind, [string, string][]> = {
     [tr("스테인리스 버핑", "Stainless buffing", "ขัดเงาสเตนเลส"), "SB"],
     [tr("주물 연마", "Casting polishing", "ขัดผิวงานหล่อ"), "CP"],
   ],
+  cmm: [
+    [tr("부품 치수 검사", "Part dimension check", "ตรวจขนาดชิ้นงาน"), "QC"],
+    [tr("캘리퍼 교정 검사", "Gauge calibration check", "ตรวจสอบการสอบเทียบ"), "CL"],
+  ],
+  profile: [
+    [tr("프로파일 투영 검사", "Profile projection check", "ฉายตรวจโปรไฟล์"), "PJ"],
+    [tr("나사 각도 검사", "Thread angle check", "ตรวจมุมเกลียว"), "TH"],
+  ],
 };
 
 /** Typical seconds per piece for each machine family: [fastest, slowest]. */
 const CYCLE: Record<MachineKind, [number, number]> = {
   lathe: [45, 110],
+  barfeed: [15, 45],
   facing: [70, 180],
   drill: [20, 55],
   boring: [90, 210],
@@ -87,6 +100,8 @@ const CYCLE: Record<MachineKind, [number, number]> = {
   cutting: [25, 70],
   grinding: [50, 120],
   polishing: [35, 90],
+  cmm: [90, 240],
+  profile: [40, 120],
 };
 
 const OPERATORS = [
@@ -135,8 +150,9 @@ export function productionOf(
   breakdowns = 0,
 ): Production {
   // a broken-down machine is not producing, even with its operator standing by
-  const lunch = shift === "day" && isLunchBreak(now); // 12:00-13:00 everyone is on lunch break
-  const running = staffed && !ticket && !lunch;
+  // 12:00-13:00 lunch and 17:00-20:00 evening break: machines and crew stand down
+  const resting = isPlantBreak(now);
+  const running = staffed && !ticket && !resting;
   const kind = item.kind as MachineKind;
   const jobs = JOBS[kind];
   const [jobName, prefix] = jobs[Math.floor(hash(item.id, 1) * jobs.length)];
@@ -171,7 +187,7 @@ export function productionOf(
       ? ticket.state === "repairing"
         ? "repair"
         : "down"
-      : staffed && !lunch
+      : staffed && !resting
         ? "running"
         : "idle",
     ticket,
@@ -242,22 +258,34 @@ export function RepairBlock({ id, data }: { id: string; data: Production }) {
           </div>
           <div className="mt-1 text-ink">{t.symptom}</div>
           <div className="mt-0.5 text-[11.5px] text-ink-2">
-            {t.technician} ·{" "}
             {t.state === "repairing"
-              ? tr("수리 중", "repairing", "กำลังซ่อม")
-              : tr("정비 기사 대기", "waiting for technician", "รอช่างเข้าซ่อม")}
+              ? `${t.technician} · ${tr("수리 중", "repairing", "กำลังซ่อม")}`
+              : t.acceptedAt
+                ? `${t.technician} · ${tr("정비사 이동 중", "mechanic on the way", "ช่างกำลังเดินไปที่เครื่อง")}`
+                : tr("정비 기사 대기", "waiting for acceptance", "รอช่างรับงาน")}
           </div>
         </div>
       )}
       <div className="mt-2 flex items-center gap-2">
         {t ? (
-          <button
-            type="button"
-            onClick={() => useFaults.getState().close(id)}
-            className="h-8 flex-1 rounded-lg bg-ok-soft text-[12px] font-semibold text-ok hover:brightness-95"
-          >
-            {tr("수리 완료 처리", "Mark repaired", "ปิดงานซ่อม (ซ่อมเสร็จ)")}
-          </button>
+          <>
+            {t.state === "reported" && !t.acceptedAt && (
+              <button
+                type="button"
+                onClick={() => useFaults.getState().accept(id)}
+                className="h-8 flex-1 rounded-lg bg-warn-soft text-[12px] font-semibold text-warn hover:brightness-95"
+              >
+                {tr("작업 수락", "Accept job", "รับงาน")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => useFaults.getState().close(id)}
+              className="h-8 flex-1 rounded-lg bg-ok-soft text-[12px] font-semibold text-ok hover:brightness-95"
+            >
+              {tr("수리 완료 처리", "Mark repaired", "ปิดงานซ่อม (ซ่อมเสร็จ)")}
+            </button>
+          </>
         ) : (
           <button
             type="button"
