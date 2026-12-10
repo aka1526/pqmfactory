@@ -22,7 +22,7 @@ const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` 
 function useTotals() {
   const rows = useAllProduction();
   return useMemo(() => {
-    const t = { plan: 0, planToNow: 0, ok: 0, ng: 0, running: 0, idle: 0, down: 0, repair: 0 };
+    const t = { plan: 0, planToNow: 0, ok: 0, ng: 0, running: 0, idle: 0, off: 0, down: 0, repair: 0 };
     const byKind = {} as Record<
       MachineKind,
       { n: number; running: number; plan: number; ok: number; ng: number }
@@ -147,6 +147,8 @@ export function CncKpi() {
 export function MachineKpis() {
   const t = useTotals();
   const problems = t.down + t.repair;
+  // stopped = idle plus switched off (no plan)
+  const stopped = t.idle + t.off;
   return (
     <>
       <Kpi
@@ -157,9 +159,9 @@ export function MachineKpis() {
         unit={tr("대", "units", "เครื่อง")}
         side={<span className="text-muted">{LINES.length} lines</span>}
         sub={tr(
-          `가동 ${t.running} · 대기 ${t.idle} · 고장/수리 ${problems}`,
-          `${t.running} run · ${t.idle} idle · ${problems} down`,
-          `เดิน ${t.running} · รอ ${t.idle} · เสีย/ซ่อม ${problems}`,
+          `가동 ${t.running} · 정지 ${stopped} · 고장/수리 ${problems}`,
+          `${t.running} run · ${stopped} stop · ${problems} down`,
+          `เดิน ${t.running} · หยุด ${stopped} · เสีย/ซ่อม ${problems}`,
         )}
       />
       <Kpi
@@ -175,10 +177,10 @@ export function MachineKpis() {
         icon={<CirclePauseIcon size={19} />}
         tone="bg-line-2 text-muted"
         label="STOP"
-        value={num(t.idle)}
+        value={num(stopped)}
         unit={tr("대", "units", "เครื่อง")}
-        side={<span className="text-muted">{pct(t.idle, t.machines)}</span>}
-        sub={tr("대기 · 담당자 없음", "idle · no operator", "หยุดรอ · ไม่มีผู้ควบคุม")}
+        side={<span className="text-muted">{pct(stopped, t.machines)}</span>}
+        sub={tr("정지 · 계획/담당자 없음", "stopped · no plan / no operator", "หยุด · ไม่มีแผน/ไม่มีผู้ควบคุม")}
       />
       <Kpi
         icon={<WrenchIcon size={19} />}
@@ -256,9 +258,9 @@ export function FactoryCard() {
         </span>
         <span className="num truncate text-muted">
           {tr(
-            `가동 ${t.running} · 대기 ${t.idle} · 수리 중 ${t.repair}`,
-            `${t.running} running · ${t.idle} idle · ${t.repair} in repair`,
-            `เดินเครื่อง ${t.running} · หยุดรอ ${t.idle} · กำลังซ่อม ${t.repair}`,
+            `가동 ${t.running} · 정지 ${t.idle + t.off} · 수리 중 ${t.repair}`,
+            `${t.running} running · ${t.idle + t.off} stopped · ${t.repair} in repair`,
+            `เดินเครื่อง ${t.running} · หยุด ${t.idle + t.off} · กำลังซ่อม ${t.repair}`,
           )}
         </span>
       </div>

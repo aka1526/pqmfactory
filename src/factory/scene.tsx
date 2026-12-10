@@ -1,6 +1,6 @@
 import { MapControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BoxGeometry,
   CanvasTexture,
@@ -33,6 +33,7 @@ import { AreaSign } from "@/factory/area-sign";
 import { CompanySign } from "@/factory/company-sign";
 import { AutoDoor, AutoRollDoor, AutoSlideDoor, HallDoor, RoomSlider, doorWorld } from "@/factory/doors";
 import { Editable } from "@/factory/editable";
+import { codeKey, erpTicketAsTicket, useErp } from "@/factory/erp";
 import { useFaults, useFaultTicker, type RepairTicket } from "@/factory/faults";
 import { machineGeometry } from "@/factory/machine-geometry";
 import { FLOOR_H, OfficeBlock } from "@/factory/office-block";
@@ -111,6 +112,8 @@ function useItemHandlers() {
         // a piece that is part of a multi-selection drags the whole selection with it
         const group = s.selectedIds.includes(id) ? s.selectedIds : null;
         if (!group) s.select(id);
+        // the seated office worker is welded in place: clicking selects it, but it never drags
+        if (item.kind === "deskworker") return;
         const riders: Drag["riders"] = [];
         const seen = new Set<string>([id]);
         if (group)
@@ -687,13 +690,17 @@ function MachineInstances({ kind, items }: { kind: MachineKind; items: FactoryIt
   const h = useItemHandlers();
   const editable = useContext(Editable);
   const capacity = capacityFor(items.length);
-  // machines with an open repair request blink red (read-only views only; the editor stays calm)
+  // machines with an open repair request blink red (read-only views only; the editor stays calm);
+  // machines whose live ERP ticket exists blink the same way
   const open = useFaults((s) => s.open);
+  const erpTickets = useErp((s) => s.tickets);
   const faulted = useMemo(() => {
     const m = new Map<number, boolean>();
-    if (!editable) for (const [i, it] of items.entries()) m.set(i, !!open[it.id]);
+    if (!editable)
+      for (const [i, it] of items.entries())
+        m.set(i, !!open[it.id] || !!erpTickets[codeKey(it.name ?? "")]);
     return m;
-  }, [items, open, editable]);
+  }, [items, open, editable, erpTickets]);
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
@@ -765,15 +772,18 @@ function MachineInstances({ kind, items }: { kind: MachineKind; items: FactoryIt
 function MachineTag({ machines }: { machines: FactoryItem[] }) {
   const editable = useContext(Editable);
   const id = useFactory((s) => (editable ? s.selectedId : s.inspectId));
-  const staff = useFactory((s) => s.staff[s.shift]);
+  const erpRows = useErp((s) => s.status);
   const perWorker = useFactory((s) => s.machinesPerWorker);
   const item = useMemo(() => machines.find((m) => m.id === id), [machines, id]);
   const running = useMemo(
-    () => !!item && staffing(machines, staff, perWorker).runningIds.has(item.id),
-    [machines, staff, perWorker, item],
+    () => !!item && staffing(machines, erpRows, perWorker).runningIds.has(item.id),
+    [machines, erpRows, perWorker, item],
   );
   const edges = useMemo(() => new EdgesGeometry(UNIT_BOX), []);
-  const fault = useFaults((s) => (id ? s.open[id] : undefined));
+  const simFault = useFaults((s) => (id ? s.open[id] : undefined));
+  const erpTicket = useErp((s) => (item && item.name ? s.tickets[codeKey(item.name)] : undefined));
+  const fault =
+    simFault ?? (item && erpTicket ? erpTicketAsTicket(erpTicket, item.id) : undefined);
   if (!item) return null;
   const spec = MACHINES[item.kind as MachineKind];
   const [w, d] = footprint(item);
@@ -880,6 +890,34 @@ function FaultMarkers({ machines }: { machines: FactoryItem[] }) {
           </group>
         );
       })}
+    </>
+  );
+}
+
+/** A yellow "!" sign with the number over every machine whose machine code is used by another machine too. */
+function DuplicateCodeMarkers({ machines }: { machines: FactoryItem[] }) {
+  const dupes = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const m of machines) {
+      const key = codeKey(m.name ?? "");
+      if (key) count.set(key, (count.get(key) ?? 0) + 1);
+    }
+    return machines.filter((m) => (count.get(codeKey(m.name ?? "")) ?? 0) > 1);
+  }, [machines]);
+  return (
+    <>
+      {dupes.map((item) => (
+        <group key={item.id} position={[item.x, MACHINES[item.kind as MachineKind].top + 2.6, item.z]}>
+          <Html center zIndexRange={[19, 0]} style={{ pointerEvents: "none" }}>
+            <div className="fault-sign is-repair" style={{ background: "#eab308", boxShadow: "0 6px 16px #eab30866" }}>
+              <span className="fault-sign-mark" style={{ color: "#a16207" }}>!</span>
+              <span style={{ color: "#422006" }}>
+                {item.name} {tr("번호 중복", "duplicate no.", "หมายเลขซ้ำ")}
+              </span>
+            </div>
+          </Html>
+        </group>
+      ))}
     </>
   );
 }
@@ -1292,11 +1330,35 @@ function MaintenanceCrew({ machines }: { machines: FactoryItem[] }) {
   const faults = useFaults((s) => s.open);
   const byId = useMemo(() => new Map(machines.map((m) => [m.id, m])), [machines]);
   const crew = useMemo(() => items.filter((i) => i.kind === "mechanic"), [items]);
-  const byItem = useMemo(() => {
+  const erpTickets = useErp((s) => s.tickets);
+  // Live ERP jobs a mechanic has taken (accepted or being repaired) put one placed mechanic on the
+  // machine: the one whose name or employee ID matches the ERP technician, else the next free one.
+  // Jobs with nobody left to send go to the shop crew in `legacy`.
+  const { byItem, erpLegacy } = useMemo(() => {
     const out = new Map<string, RepairTicket>();
     for (const t of Object.values(faults)) if (t.mechanicId) out.set(t.mechanicId, t);
-    return out;
-  }, [faults]);
+    const norm = (v?: string | null) => (v ?? "").replace(/\s+/g, "").toLowerCase();
+    const byCode = new Map(machines.map((m) => [codeKey(m.name ?? ""), m] as const));
+    const spill: RepairTicket[] = [];
+    // every open ERP request sends a mechanic, accepted or not: the oldest requests are served first
+    const jobs = Object.values(erpTickets).sort((a, b) => Date.parse(a.reportedAt) - Date.parse(b.reportedAt));
+    for (const t of jobs) {
+      const machine = byCode.get(codeKey(t.machineCode));
+      if (!machine) continue;
+      const tk = erpTicketAsTicket(t, machine.id);
+      const who = norm(t.technician);
+      const free = (c: FactoryItem) => !out.has(c.id);
+      // otherwise the free mechanic standing closest to the machine goes
+      const nearest = crew
+        .filter(free)
+        .sort((a, b) => Math.hypot(a.x - machine.x, a.z - machine.z) - Math.hypot(b.x - machine.x, b.z - machine.z))[0];
+      const mech =
+        (who ? crew.find((c) => free(c) && (norm(c.name) === who || norm(c.code) === who)) : undefined) ?? nearest;
+      if (mech) out.set(mech.id, { ...tk, mechanicId: mech.id });
+      else spill.push(tk);
+    }
+    return { byItem: out, erpLegacy: spill };
+  }, [faults, erpTickets, machines, crew]);
   // with no work the crew sits at the desk inside the crew room, packed into rows that fit
   const seats = useMemo(() => {
     const s = shop;
@@ -1320,8 +1382,12 @@ function MaintenanceCrew({ machines }: { machines: FactoryItem[] }) {
       if (!t.mechanicId && t.mechanic !== undefined && t.mechanic >= 0 && t.mechanic < MECHANIC_COUNT)
         out[t.mechanic] = t;
     }
+    for (const t of erpLegacy) {
+      const i = out.findIndex((j) => !j);
+      if (i >= 0) out[i] = t;
+    }
     return out;
-  }, [faults]);
+  }, [faults, erpLegacy]);
   // waiting spots in a rank beside the maintenance shop (or at the site centre if it is gone)
   const posts = useMemo(() => {
     const cx = shop ? shop.x + (shop.w ?? STRUCTURES.room.w) / 2 + 2.8 : 0;
@@ -1416,8 +1482,15 @@ function CrewMember({
         : null,
     [machine, spot, origin.x, origin.z, origin.yaw, items],
   );
+  // an ERP request has no simulated ticket to advance: once he arrives he just works at the machine
+  const [arrivedAt, setArrivedAt] = useState<string | null>(null);
+  useEffect(() => {
+    if (!job) setArrivedAt(null);
+  }, [job]);
   const onArrive = useCallback(() => {
-    if (machine) startRepair(machine.id);
+    if (!machine) return;
+    startRepair(machine.id);
+    setArrivedAt(machine.id);
   }, [machine, startRepair]);
   return (
     <>
@@ -1446,7 +1519,7 @@ function CrewMember({
             id={`crew-${item.id}`}
           />
         )
-      ) : job.state === "repairing" ? (
+      ) : job.state === "repairing" || arrivedAt === machine.id ? (
         <group position={[machine.x, 0, machine.z]} rotation-y={spot.a}>
           <group position={[spot.lx, 0, spot.lz]} rotation-y={Math.atan2(-spot.lx, -spot.lz)}>
             <LivingParts parts={parts} mode="work" id={`crew-${item.id}-work`} />
@@ -1828,14 +1901,28 @@ function Staffing({ machines }: { machines: FactoryItem[] }) {
   const shift = useFactory((s) => s.shift);
   const staff = useFactory((s) => s.staff[s.shift]);
   const perWorker = useFactory((s) => s.machinesPerWorker);
-  const plan = useMemo(() => staffing(machines, staff, perWorker), [machines, staff, perWorker]);
+  const erpRows = useErp((s) => s.status);
+  const plan = useMemo(() => staffing(machines, erpRows, perWorker), [machines, erpRows, perWorker]);
   const faults = useFaults((s) => s.open);
+  const erpStates = useErp((s) => s.tickets);
   useFaultTicker();
   const now = useNow();
   // the plant rests at lunch 12:00-13:00 and on the evening break 17:00-20:00
   const resting = isLunchBreak(now) || isEveningBreak(now);
+  // live ERP tickets make the machine look broken too: machine id -> "repairing"?
+  const erpFaulted = useMemo(() => {
+    const m = new Map<string, boolean>();
+    for (const it of machines) {
+      const t = erpStates[codeKey(it.name ?? "")];
+      if (t) m.set(it.id, t.state === "repairing");
+    }
+    return m;
+  }, [machines, erpStates]);
   // the operator of a broken machine steps away until it is repaired
-  const attended = useMemo(() => plan.attendedIds.filter((id) => !faults[id]), [plan, faults]);
+  const attended = useMemo(
+    () => plan.attendedIds.filter((id) => !faults[id] && !erpFaulted.has(id)),
+    [plan, faults, erpFaulted],
+  );
   const lampCap = capacityFor(machines.length);
 
   useLayoutEffect(() => {
@@ -1846,8 +1933,8 @@ function Staffing({ machines }: { machines: FactoryItem[] }) {
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      // green running, grey idle, red broken down, orange under repair
-      const fault = faults[it.id];
+      // green running, grey idle, red broken down, orange under repair (sim or live ERP ticket)
+      const fault = faults[it.id] ?? (erpFaulted.has(it.id) ? { state: erpFaulted.get(it.id) ? "repairing" : "reported" } : undefined);
       mesh.setColorAt(
         i,
         tint.set(
@@ -1866,7 +1953,7 @@ function Staffing({ machines }: { machines: FactoryItem[] }) {
     mesh.count = machines.length;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [machines, plan, lampCap, faults, resting]);
+  }, [machines, plan, lampCap, faults, resting, erpFaulted]);
   // the green running lamps blink on and off in step; grey, red and orange stay steady
   useFrame(({ clock }) => {
     const on = clock.elapsedTime % 1.1 < 0.55;
@@ -2039,7 +2126,22 @@ function Keyboard() {
     }
 
 function Plant() {
-  const items = useFactory((s) => s.items);
+  const allItems = useFactory((s) => s.items);
+  const lineFilter = useFactory((s) => s.lineFilter);
+  const codeFilter = useFactory((s) => s.codeFilter);
+  const erpRows = useErp((s) => s.status);
+  // with a line or a machine number picked, the other machines are left out
+  // (a machine's line: layout first, then ERP)
+  const items = useMemo(() => {
+    const q = codeKey(codeFilter);
+    if (!lineFilter && !q) return allItems;
+    return allItems.filter(
+      (i) =>
+        !isMachineKind(i.kind) ||
+        ((!lineFilter || (i.line ?? erpRows[codeKey(i.name ?? "")]?.line) === lineFilter) &&
+          (!q || codeKey(i.name ?? "").includes(q))),
+    );
+  }, [allItems, lineFilter, codeFilter, erpRows]);
   const { structures, machines, byKind } = useMemo(() => {
     const structures: FactoryItem[] = [];
     const machines: FactoryItem[] = [];
@@ -2067,9 +2169,9 @@ function Plant() {
       <Staffing machines={machines} />
       <MachineTag machines={machines} />
       <FaultMarkers machines={machines} />
+      <DuplicateCodeMarkers machines={machines} />
       <MaintenanceCrew machines={machines} />
       <LineSupervisors machines={machines} />
-      <PadSupervisors machines={machines} />
     </>
   );
 }
@@ -2149,7 +2251,7 @@ export function FactoryViewer() {
   const groundColor = useFactory((s) => s.groundColor);
   return (
     <Canvas
-      dpr={[1, 2]}
+      dpr={[1, 1.5]}
       camera={{ position: [0, 112, 108], fov: 38, near: 1, far: 3000 }}
       gl={{ antialias: true }}
     >
@@ -2190,7 +2292,7 @@ export function FactoryScene() {
   return (
     <div className="relative h-full w-full">
       <Canvas
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         camera={{ position: [0, 112, 108], fov: 38, near: 1, far: 3000 }}
         gl={{ antialias: true }}
       >

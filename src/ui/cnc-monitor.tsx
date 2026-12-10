@@ -1,7 +1,8 @@
 import { ChevronDownIcon, ChevronUpIcon, WrenchIcon } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
-import { STATE_DOT, STATE_LABEL, useAllProduction } from "@/factory/board";
+import { ErpName, STATE_DOT, STATE_LABEL, useAllProduction } from "@/factory/board";
 import { MACHINES, type MachineKind } from "@/factory/catalog";
+import { codeKey, erpTicketAsTicket, useErp } from "@/factory/erp";
 import { clockTime, useFaults } from "@/factory/faults";
 import { LINES, plantName, plantOfLine, useFactory, type FactoryItem } from "@/factory/store";
 import { tr } from "@/lib/i18n";
@@ -26,7 +27,7 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
   const items = useFactory((s) => s.items);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const counts = useMemo(() => {
-    const c = { running: 0, idle: 0, down: 0, repair: 0, ok: 0, ng: 0, plan: 0 };
+    const c = { running: 0, idle: 0, off: 0, down: 0, repair: 0, ok: 0, ng: 0, plan: 0 };
     for (const r of rows) {
       c[r.data.state]++;
       c.ok += r.data.ok;
@@ -46,7 +47,7 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
       );
     if (tab !== "problem") return sorted;
     // broken first, then being repaired, then running machines that are furthest behind plan
-    const rank = { down: 0, repair: 1, running: 2, idle: 3 } as const;
+    const rank = { down: 0, repair: 1, running: 2, idle: 3, off: 4 } as const;
     return sorted
       .filter((r) => r.data.state === "down" || r.data.state === "repair" || r.data.diff < -5)
       .sort((a, b) => rank[a.data.state] - rank[b.data.state] || a.data.diff - b.data.diff);
@@ -57,10 +58,25 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
     for (const r of rows) if (r.data.line) c[r.data.line] = (c[r.data.line] ?? 0) + 1;
     return c;
   }, [rows]);
-  const tickets = useMemo(
-    () => [...Object.values(open).sort((a, b) => b.reportedAt - a.reportedAt), ...closed],
-    [open, closed],
-  );
+  const tickets = useMemo(() => {
+    const erpTickets = useErp.getState().tickets;
+    const byCode = new Map(items.map((i) => [codeKey(i.name ?? ""), i] as const));
+    // ERP tickets first (layout machines only), then simulated ones for machines without an ERP ticket
+    const erp = Object.values(erpTickets)
+      .sort((a, b) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt))
+      .flatMap((t) => {
+        const it = byCode.get(codeKey(t.machineCode));
+        return it ? [erpTicketAsTicket(t, it.id)] : [];
+      });
+    const sim = Object.values(open)
+      .filter((t) => {
+        const it = byId.get(t.machineId);
+        return !(it && erpTickets[codeKey(it.name ?? "")]);
+      })
+      .sort((a, b) => b.reportedAt - a.reportedAt);
+    return [...erp, ...sim, ...closed];
+  }, [items, byId, open, closed]);
+  const openCount = tickets.length - closed.length;
   const problems = counts.down + counts.repair;
 
   const tabs: [Tab, string][] = [
@@ -68,11 +84,7 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
     ["problem", tr(`주의 ${problems}`, `Attention ${problems}`, `ต้องดูแล ${problems}`)],
     [
       "repair",
-      tr(
-        `수리 요청 ${Object.keys(open).length}`,
-        `Repairs ${Object.keys(open).length}`,
-        `แจ้งซ่อม ${Object.keys(open).length}`,
-      ),
+      tr(`수리 요청 ${openCount}`, `Repairs ${openCount}`, `แจ้งซ่อม ${openCount}`),
     ],
   ];
 
@@ -96,7 +108,7 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
               }}
               className={`whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] font-semibold ${
                 tab === id ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
-              } ${id !== "all" && (id === "problem" ? problems : Object.keys(open).length) ? "!text-bad" : ""}`}
+              } ${id !== "all" && (id === "problem" ? problems : openCount) ? "!text-bad" : ""}`}
             >
               {label}
             </button>
@@ -118,13 +130,15 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
 
       {/* one-line summary: stays visible when the panel is folded */}
       <div className="num flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 pb-1 text-[11.5px] text-ink-2">
-        {(["running", "idle", "down", "repair"] as const).map((k) => (
+        {(["running", "idle", "off", "down", "repair"] as const).map((k) => (
           <span key={k} className="flex items-center gap-1" title={STATE_LABEL[k]}>
             <i className={`h-2 w-2 rounded-full ${STATE_DOT[k]}`} />
             {k === "running"
               ? tr("가동", "Run", "เดิน")
               : k === "idle"
                 ? tr("대기", "Idle", "รอ")
+                : k === "off"
+                  ? tr("중지", "Off", "ปิด")
                 : k === "down"
                   ? tr("고장", "Down", "เสีย")
                   : tr("수리", "Repair", "ซ่อม")}{" "}
@@ -195,7 +209,7 @@ export function CncMonitor({ onPick: pick }: { onPick: (item: FactoryItem) => vo
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-2">
                     <i className={`h-2 w-2 shrink-0 rounded-full ${STATE_DOT[data.state]}`} />
                     <span className="truncate">
-                      {MACHINES[item.kind as MachineKind].label}
+                      <ErpName item={item} />
                       {data.state === "down" || data.state === "repair"
                         ? ` · ${STATE_LABEL[data.state]}`
                         : ""}

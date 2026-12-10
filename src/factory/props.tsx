@@ -166,7 +166,8 @@ export function LivingParts({
     const step = Math.min(dt, 0.1);
 
     // 12:00-13:00 lunch and 17:00-20:00 evening break: walk to the canteen, stand and chat there
-    if (lunchAt && on) {
+    // seated desk workers stay in their chair instead: they never join the walk
+    if (lunchAt && on && mode !== "sit") {
       const mins = minutesOfDay(new Date());
       const st = seedOf(id, 5) * 6; // staggered start so the crowd trickles in
       const away =

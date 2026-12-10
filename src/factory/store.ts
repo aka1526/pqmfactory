@@ -357,6 +357,12 @@ type FactoryState = FactoryLayout & {
   animate: boolean;
   /** Free 3D camera or a locked top-down floor plan. */
   view: "3d" | "plan";
+  /** Production line shown in the editor: 0 shows every machine, 1-6 hides machines of other lines. */
+  lineFilter: number;
+  setLineFilter: (line: number) => void;
+  /** Machine number typed in the editor filter: only machines whose number contains it are shown. */
+  codeFilter: string;
+  setCodeFilter: (code: string) => void;
   /** Machine picked in the read-only view inside the logistics world (shows its tag). */
   inspectId: string | null;
   /** Point the stand-alone viewer should look at; n changes on every request. */
@@ -376,6 +382,11 @@ type FactoryState = FactoryLayout & {
   setInspect: (id: string | null) => void;
   focusOn: (x: number, z: number) => void;
   add: (kind: ItemKind, x: number, z: number, rot?: number) => void;
+  /**
+   * Add a machine copied from the selected one (same kind and turn) under a machine code, on the
+   * first free spot beside it. Returns false when no machine is selected.
+   */
+  addMachineLike: (name: string, line?: number) => boolean;
   remove: (id: string) => void;
   /** Delete several items at once (a multi-selection). */
   removeMany: (ids: string[]) => void;
@@ -427,6 +438,10 @@ export const useFactory = create<FactoryState>((set, get) => {
     showRoof: false,
     animate: true,
     view: "3d",
+    lineFilter: 0,
+    setLineFilter: (lineFilter) => set({ lineFilter }),
+    codeFilter: "",
+    setCodeFilter: (codeFilter) => set({ codeFilter }),
     inspectId: null,
     focus: null,
     past: [],
@@ -450,7 +465,7 @@ export const useFactory = create<FactoryState>((set, get) => {
         z: snap(z, step),
         rot,
         // a fresh flat area lands on the top layer so it draws over existing pads and roads
-        ...(isFlatArea(kind) ? { layer: MAX_LAYER } : {}),
+        ...(isFlatArea(kind) && kind !== "room" ? { layer: MAX_LAYER } : {}),
         ...(isStructureKind(kind)
           ? {
               w: STRUCTURES[kind].w,
@@ -461,6 +476,37 @@ export const useFactory = create<FactoryState>((set, get) => {
           : { name: nextMachineCode(get().items) }),
       });
       edit([...get().items, item], { selectedId: item.id, placing: null });
+    },
+    addMachineLike: (name, line) => {
+      const src = get().items.find((i) => i.id === get().selectedId);
+      if (!src || !isMachineKind(src.kind)) return false;
+      const spec = MACHINES[src.kind as MachineKind];
+      const stepX = spec.w + 0.6;
+      const stepZ = spec.d + 0.6;
+      const machines = get().items.filter((i) => isMachineKind(i.kind));
+      const taken = (x: number, z: number) =>
+        machines.some((m) => Math.abs(m.x - x) < stepX - 0.1 && Math.abs(m.z - z) < stepZ - 0.1);
+      // walk right along the source's row, then down to the next row, until a spot is free
+      let x = src.x;
+      let z = src.z;
+      for (let n = 0; n < 400 && taken(x, z); n++) {
+        x += stepX;
+        if (n % 40 === 39) {
+          x = src.x;
+          z += stepZ;
+        }
+      }
+      const item = clampToLand({
+        id: newId(src.kind),
+        kind: src.kind,
+        x,
+        z,
+        rot: src.rot,
+        name,
+        ...(line ? { line } : {}),
+      });
+      edit([...get().items, item], { selectedId: item.id, placing: null });
+      return true;
     },
     remove: (id) => {
       if (!get().items.some((i) => i.id === id)) return;
@@ -484,12 +530,16 @@ export const useFactory = create<FactoryState>((set, get) => {
     moveLive: (id, x, z) =>
       set((s) => ({
         items: s.items.map((i) =>
-          i.id === id ? clampToLand({ ...i, x: snap(x, snapFor(i.kind)), z: snap(z, snapFor(i.kind)) }) : i,
+          i.id === id && !isPinned(i)
+            ? clampToLand({ ...i, x: snap(x, snapFor(i.kind)), z: snap(z, snapFor(i.kind)) })
+            : i,
         ),
       })),
     moveManyLive: (moves) =>
       set((s) => ({
-        items: s.items.map((i) => (moves[i.id] ? { ...i, x: moves[i.id].x, z: moves[i.id].z } : i)),
+        items: s.items.map((i) =>
+          moves[i.id] && !isPinned(i) ? { ...i, x: moves[i.id].x, z: moves[i.id].z } : i,
+        ),
       })),
     commit: (before) =>
       set((s) =>
@@ -501,6 +551,11 @@ export const useFactory = create<FactoryState>((set, get) => {
       edit(
         get().items.map((i) => {
           if (i.id !== id) return i;
+          // pinned pieces keep their spot: X/Z edits are silently ignored
+          if (isPinned(i)) {
+            if (change.x !== undefined) change = { ...change, x: i.x };
+            if (change.z !== undefined) change = { ...change, z: i.z };
+          }
           const next = { ...i, ...change };
           const min = isSiteProp(i.kind) ? 1 : 4;
           if (change.w !== undefined) next.w = Math.min(LAND.w, Math.max(min, Math.round(change.w) || min));
@@ -634,24 +689,30 @@ export const syncLayoutFromServer = async (): Promise<void> => {
   console.warn("factory layout: could not reach the server, showing the default plant");
 };
 
-/** Machines in a stable order, plus which of them are staffed in the given shift. */
-export function staffing(items: FactoryItem[], staff: number, machinesPerWorker: number) {
-  const machines = items.filter((i) => isMachineKind(i.kind));
+/** Machines that count in the plant totals: machine kinds whose layout name starts with "MC-". */
+export const isMcMachine = (i: FactoryItem) => isMachineKind(i.kind) && /^MC-/i.test((i.name ?? "").trim());
+
+/** The ERP fields that decide whether a machine is working: its state and this shift's plan. */
+export type ErpRunRows = Record<string, { state: string; plan: number }>;
+
+/**
+ * Machines in a stable order, plus which of them are running. Running comes from the ERP rows
+ * (state "running" with a plan above 0, matched by machine code); a machine with no row or no plan
+ * is off. Operators stand at every machinesPerWorker-th running machine.
+ */
+export function staffing(items: FactoryItem[], erp: ErpRunRows, machinesPerWorker: number) {
+  const machines = items.filter(isMcMachine);
   const total = machines.length;
-  const running = Math.min(total, staff * machinesPerWorker);
-  const workers = Math.min(staff, Math.ceil(running / machinesPerWorker));
   const runningIds = new Set<string>();
   const attendedIds: string[] = [];
-  // Spread running machines evenly across the floor instead of filling from one corner.
-  for (let i = 0; i < total; i++) {
-    if (Math.floor(((i + 1) * running) / total) > Math.floor((i * running) / total)) {
-      // every machinesPerWorker-th running machine has the operator standing at it
-      if (runningIds.size % machinesPerWorker === 0 && attendedIds.length < workers)
-        attendedIds.push(machines[i].id);
-      runningIds.add(machines[i].id);
-    }
+  for (const m of machines) {
+    const row = erp[(m.name ?? "").replace(/\s+/g, "").toUpperCase()];
+    if (!row || row.state !== "running" || row.plan <= 0) continue;
+    if (runningIds.size % machinesPerWorker === 0) attendedIds.push(m.id);
+    runningIds.add(m.id);
   }
-  return { machines, total, running, idle: total - running, workers, runningIds, attendedIds };
+  const running = runningIds.size;
+  return { machines, total, running, idle: total - running, workers: attendedIds.length, runningIds, attendedIds };
 }
 
 export const countByKind = (items: FactoryItem[]) => {
@@ -664,3 +725,6 @@ export const countByKind = (items: FactoryItem[]) => {
 /** Storeys of an office/building item, falling back to the catalog default. */
 export const floorsOf = (item: FactoryItem) =>
   Math.min(MAX_FLOORS, Math.max(1, item.floors ?? STRUCTURES[item.kind as StructureKind]?.floors ?? 1));
+
+/** Items welded in place: the seated office worker cannot be dragged, typed or carried to a new spot. */
+export const isPinned = (item: FactoryItem) => item.kind === "deskworker";

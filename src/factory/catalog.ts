@@ -13,7 +13,10 @@ export type MachineKind =
   | "grinding"
   | "polishing"
   | "cmm"
-  | "profile";
+  | "profile"
+  | "contour"
+  | "caulking"
+  | "argonWelding";
 
 /** Buildings and site areas that machines stand in or next to. */
 export type StructureKind =
@@ -54,7 +57,9 @@ export type StructureKind =
   | "mdb"
   | "breaker"
   | "extinguisher"
+  | "extinguisherGreen"
   | "fireCabinet"
+  | "fileCabinet"
   // people and office furniture
   | "workerM"
   | "workerF"
@@ -189,6 +194,33 @@ export const MACHINES: Record<MachineKind, MachineSpec> = {
     d: 1.4,
     top: 2.2,
     color: "#D946EF",
+    count: 0,
+  },
+  contour: {
+    kind: "contour",
+    label: tr("윤곽 측정기", "Contour measuring machine", "เครื่องวัดรอย contour"),
+    w: 1.8,
+    d: 1.2,
+    top: 2.3,
+    color: "#8B5CF6",
+    count: 0,
+  },
+  caulking: {
+    kind: "caulking",
+    label: tr("코킹 머신", "Caulking machine", "เครื่องย้ำ (Caulking)"),
+    w: 1.8,
+    d: 1.4,
+    top: 2.3,
+    color: "#0EA5A4",
+    count: 0,
+  },
+  argonWelding: {
+    kind: "argonWelding",
+    label: tr("아르곤 용접기", "Welding argon machine", "เครื่องเชื่อมอาร์กอน"),
+    w: 1.8,
+    d: 1.4,
+    top: 2.1,
+    color: "#2563EB",
     count: 0,
   },
 };
@@ -712,8 +744,19 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     label: tr("소화기", "Fire extinguisher", "ถังดับเพลิง"),
     w: 0.4,
     d: 0.4,
-    h: 0.95,
+    h: 1.95,
     color: "#D9381E",
+    roof: "#22262F",
+    group: "site",
+    resize: "none",
+  },
+  extinguisherGreen: {
+    kind: "extinguisherGreen",
+    label: tr("소화기", "Fire extinguisherGreen", "ถังดับเพลิง"),
+    w: 0.4,
+    d: 0.4,
+    h: 1.95,
+    color: "#1F9D55",
     roof: "#22262F",
     group: "site",
     resize: "none",
@@ -729,6 +772,18 @@ export const STRUCTURES: Record<StructureKind, StructureSpec> = {
     group: "site",
     resize: "none",
   },
+  fileCabinet: {
+    kind: "fileCabinet",
+    label: tr("서류 캐비닛", "Document cabinet", "ตู้เอกสาร"),
+    w: 1.5,
+    d: 0.5,
+    h: 0.8,
+    color: "#AEB7C8",
+    roof: "#5B6274",
+    group: "site",
+    resize: "none",
+    section: "furniture",
+  },
 };
 
 export const STRUCTURE_KINDS = Object.keys(STRUCTURES) as StructureKind[];
@@ -742,7 +797,7 @@ export const FURNITURE_KINDS = STRUCTURE_KINDS.filter((k) => STRUCTURES[k].secti
 export const isSiteProp = (k: string) => (STRUCTURES as Record<string, StructureSpec>)[k]?.group === "site";
 
 /** Flat ground areas that can overlap; the stacking order decides which one draws on top. */
-export const FLAT_AREAS: StructureKind[] = ["parking", "road", "walkway", "floorPad"];
+export const FLAT_AREAS: StructureKind[] = ["parking", "road", "walkway", "floorPad", "room"];
 export const isFlatArea = (k: string): k is (typeof FLAT_AREAS)[number] =>
   FLAT_AREAS.includes(k as StructureKind);
 /** Highest stacking layer of a flat area (0 is the ground). */

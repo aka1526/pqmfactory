@@ -1,7 +1,5 @@
 import {
   BellIcon,
-  ChevronDownIcon,
-  LayersIcon,
   LoaderCircleIcon,
   SparklesIcon,
   WarehouseIcon,
@@ -9,179 +7,23 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { STATE_DOT } from "@/factory/board";
+import { codeKey, erpTicketAsTicket, useErp, useErpTicker } from "@/factory/erp";
 import { clockTime, useFaults } from "@/factory/faults";
 import { useFactory } from "@/factory/store";
-import { MANAGER } from "@/lib/data/content";
-import { SITES, SITE_ORDER } from "@/lib/data/sites";
+import { SITES } from "@/lib/data/sites";
 import { isTh, pick, tr } from "@/lib/i18n";
 import { isUrgentReport, reportWeight } from "@/lib/jev/client";
 import { JEV } from "@/lib/jev/flag";
-import { fmtClock, siteActivity } from "@/lib/labels/status";
+import { fmtClock } from "@/lib/labels/status";
 import { MANAGER_LABEL } from "@/lib/sim/approvals";
 import { LINK_NAMES, incidentSpeedFactor } from "@/lib/sim/incidents";
 import { sim } from "@/lib/sim/world";
-import { flyToFactory, showMachineInWorld } from "@/scene/factory/factory-site";
-import { stopReplay, useUi } from "@/store/ui-store";
-import { BriefButton } from "@/ui/center-panel";
-import { EnvMenu, LangToggle } from "@/ui/header-controls";
-import { Avatar, NuriLogo, RotateCcwClockIcon } from "@/ui/icons";
+import { showMachineInWorld } from "@/scene/factory/factory-site";
+import { useUi } from "@/store/ui-store";
+import { LangToggle } from "@/ui/header-controls";
+import { NuriLogo } from "@/ui/icons";
 import { ApprovalsButton, Badge, setApprovalHighlight } from "@/ui/primitives";
 import { SearchBox } from "@/ui/search";
-export function SitePicker() {
-  let [e, t]: any = useState(false);
-  let n = useUi((e) => e.site);
-  let r = useUi((e) => e.view);
-  useUi((e) => e.tick);
-  let i = SITES[n];
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => t((e) => !e)}
-        className="flex h-10 items-center gap-2.5 whitespace-nowrap rounded-xl border border-line bg-white py-1 pl-1.5 pr-2 hover:bg-line-2"
-        aria-expanded={e}
-      >
-        <span
-          className={`grid h-7 shrink-0 place-items-center whitespace-nowrap rounded-lg px-1.5 text-[11px] font-bold text-white ${r === "network" ? "bg-ink" : "bg-brand"}`}
-        >
-          {r === "network" ? "ALL" : i.code}
-        </span>
-        <span className="text-left leading-tight">
-          <span className="block max-w-[150px] truncate text-[13px] font-semibold text-ink">
-            {r === "network" ? tr("전국 네트워크", "National network", "เครือข่ายทั่วประเทศ") : i.name}
-          </span>
-          <span className="num block max-w-[150px] truncate text-[11px] text-muted">
-            {r === "network"
-              ? tr(
-                  `${SITE_ORDER.length}개 거점 · 간선 운행 중`,
-                  `${SITE_ORDER.length} sites · Linehaul running`,
-                  `${SITE_ORDER.length} ไซต์ · สายหลักกำลังวิ่ง`,
-                )
-              : siteActivity(n)}
-          </span>
-        </span>
-        <ChevronDownIcon size={15} className={`text-muted transition-transform ${e ? "rotate-180" : ""}`} />
-      </button>
-      {e && (
-        <div className="panel rise absolute right-0 top-12 z-50 w-[320px] p-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              t(false);
-              useUi.getState().showNetwork();
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left ${r === "network" ? "bg-brand-soft" : "hover:bg-line-2"}`}
-          >
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-white">
-              <LayersIcon size={15} />
-            </span>
-            <span className="leading-tight">
-              <span className="block text-[13px] font-semibold">
-                {tr("전국 네트워크", "National network", "เครือข่ายทั่วประเทศ")}
-              </span>
-              <span className="block text-[11px] text-muted">
-                {tr(
-                  `${SITE_ORDER.length}개 거점과 간선 흐름 한눈에 보기`,
-                  `All ${SITE_ORDER.length} sites and linehaul flows at a glance`,
-                  `ดูทั้ง ${SITE_ORDER.length} ไซต์และการไหลของสายหลักในหน้าเดียว`,
-                )}
-              </span>
-            </span>
-          </button>
-          {SITE_ORDER.map((e) => {
-            let i = SITES[e];
-            return (
-              <button
-                type="button"
-                onClick={() => {
-                  t(false);
-                  useUi.getState().setSite(e);
-                }}
-                className={`mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left ${r === "site" && e === n ? "bg-brand-soft" : "hover:bg-line-2"}`}
-                key={e}
-              >
-                <span className="grid h-8 w-12 shrink-0 place-items-center rounded-lg bg-brand text-[11px] font-bold text-white">
-                  {i.code}
-                </span>
-                <span className="min-w-0 flex-1 leading-tight">
-                  <span className="flex items-center justify-between text-[12px] font-semibold">
-                    {i.name}
-                    <span className="text-[10.5px] font-medium text-muted">{i.type}</span>
-                  </span>
-                  <span className="num mt-0.5 block truncate text-[11px] text-muted">{siteActivity(e)}</span>
-                </span>
-              </button>
-            );
-          })}
-          {/* the CNC factory is not a logistics site, so it gets its own row: fly there on the map */}
-          <button
-            type="button"
-            onClick={() => {
-              t(false);
-              flyToFactory();
-            }}
-            className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line-2"
-          >
-            <span className="grid h-8 w-12 shrink-0 place-items-center rounded-lg bg-ink text-[10.5px] font-bold text-white">
-              CNC-01
-            </span>
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="flex items-center justify-between text-[12px] font-semibold">
-                {tr("PQM 공장", "PQM Factory", "โรงงาน PQM")}
-                <span className="text-[10.5px] font-medium text-muted">
-                  {tr("생산", "Production", "การผลิต")}
-                </span>
-              </span>
-              <span className="mt-0.5 block truncate text-[11px] text-muted">
-                {tr("지도에서 공장 보기", "Show the factory on the map", "ดูโรงงานบนแผนที่")}
-              </span>
-            </span>
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-export function SpeedControl() {
-  let e = useUi((e) => e.speed);
-  let t = useUi((e) => e.timeline);
-  return (
-    <div
-      className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
-      role="group"
-      aria-label={tr("시뮬레이션 속도", "Simulation speed", "ความเร็วการจำลอง")}
-    >
-      <button
-        type="button"
-        onClick={() => {
-          t && stopReplay();
-          useUi.getState().setTimeline(!t);
-        }}
-        aria-pressed={t}
-        title={tr(
-          "재생 막대(지난 60분 되감기)",
-          "Replay bar (rewind the last 60 min)",
-          "แถบเล่นย้อน (ย้อนดู 60 นาทีล่าสุด)",
-        )}
-        aria-label={tr("재생 막대", "Replay bar", "แถบเล่นย้อน")}
-        className={`flex h-7 items-center rounded-full px-2 ${t ? "bg-white text-brand shadow-sm" : "text-muted hover:text-ink"}`}
-      >
-        <RotateCcwClockIcon size={13} />
-      </button>
-      {[1, 2, 4, 8].map((t) => (
-        <button
-          type="button"
-          onClick={() => useUi.getState().setSpeed(t)}
-          aria-pressed={e === t}
-          className={`num h-7 rounded-full px-2 text-[11.5px] font-semibold ${e === t ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}
-          key={t}
-        >
-          ×{t}
-        </button>
-      ))}
-    </div>
-  );
-}
 export const REPORT_CATEGORIES = {
   equipment: [tr("설비", "Equipment", "อุปกรณ์"), "blue"],
   safety: [tr("안전", "Safety", "ความปลอดภัย"), "red"],
@@ -340,45 +182,46 @@ export function IncidentRow({ i: e }: any) {
 }
 export function ReportsMenu() {
   let [e, t]: any = useState(false);
-  let [n, r]: any = useState("reports");
+  let [n, r]: any = useState("repairs");
   let [i, a]: any = useState("");
   let o = useUi((e) => e.site);
   useUi((e) => e.tick);
-  let s = [...sim.reports].sort((e, t) => reportWeight(t) - reportWeight(e));
-  let c = sim.reports.filter((e) => e.triage && (e.triage.severity >= 2 || e.triage.stopWork > 0.6)).length;
-  let l = sim.incidents.filter((e) => e.state === "active" || e.state === "confirm").length;
-  let u = [...sim.incidents].sort(
-    (e, t) =>
-      Number(t.state === "active" || t.state === "confirm") -
-        Number(e.state === "active" || e.state === "confirm") || t.time - e.time,
-  );
-  // machines with an open repair request, newest first (same data as the factory card)
+  // the field-report and incident tabs were mock logistics data: only repair requests remain
+  // machines with an open repair request, newest first (same data as the factory card);
+  // ERP tickets for layout machines are listed first, simulated ones follow without duplicates
   let openTk = useFaults((e) => e.open);
   let fItems = useFactory((e) => e.items);
-  let tickets = Object.values(openTk).sort((a, b) => b.reportedAt - a.reportedAt);
+  let erpTk = useErp((e) => e.tickets);
+  let erpAt = useErp((e) => e.fetchedAt);
+  let byCode = new Map(fItems.map((x) => [codeKey(x.name ?? ""), x] as const));
+  let erpList = Object.values(erpTk)
+    .sort((a: any, b: any) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt))
+    .flatMap((t: any) => {
+      let it = byCode.get(codeKey(t.machineCode));
+      return it ? [erpTicketAsTicket(t, it.id)] : [];
+    });
+  let simList = Object.values(openTk)
+    .filter((t) => {
+      let it = fItems.find((x) => x.id === t.machineId);
+      return !(it && erpTk[codeKey(it.name ?? "")]);
+    })
+    .sort((a, b) => b.reportedAt - a.reportedAt);
+  let tickets: any[] = [...erpList, ...simList];
   let mcName = (id: string) => fItems.find((x) => x.id === id)?.name ?? id;
-  let d = () => {
-    let e = i.trim();
-    e &&
-      (n === "reports"
-        ? sim.addReport(o, tr("관제사 입력", "Controller input", "ผู้ควบคุมป้อน"), e)
-        : sim.addIncident(e, tr("관제사 입력", "Controller input", "ผู้ควบคุมป้อน")),
-      a(""));
-  };
   let f = (e) =>
     `h-7 rounded-md px-2.5 text-[12px] font-semibold ${e ? "bg-white text-ink shadow-sm" : "text-muted"}`;
   return (
     <div className="relative">
       <button
         type="button"
-        aria-label={tr("현장 보고·돌발 상황", "Field reports & incidents", "รายงานหน้างานและเหตุฉุกเฉิน")}
+        aria-label={tr("수리 요청", "Repair requests", "แจ้งซ่อม")}
         onClick={() => t((e) => !e)}
         className="relative grid h-9 w-9 place-items-center rounded-xl text-ink-2 hover:bg-line-2"
       >
         <BellIcon size={18} />
-        {c + l + tickets.length > 0 && (
+        {tickets.length > 0 && (
           <span className="num absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-bad px-1 text-[10px] font-bold text-white ring-2 ring-white">
-            {c + l + tickets.length}
+            {tickets.length}
           </span>
         )}
       </button>
@@ -386,14 +229,6 @@ export function ReportsMenu() {
         <div className="panel rise absolute right-0 top-11 z-50 w-[370px] p-1.5">
           <div className="flex items-center justify-between px-1.5 py-1">
             <div className="flex gap-0.5 rounded-lg bg-line-2 p-0.5">
-              <button type="button" className={f(n === "reports")} onClick={() => r("reports")}>
-                {tr("현장 보고", "Field reports", "รายงานหน้างาน")}
-                {c ? ` ${c}` : ""}
-              </button>
-              <button type="button" className={f(n === "incidents")} onClick={() => r("incidents")}>
-                {tr("돌발 상황", "Incidents", "เหตุฉุกเฉิน")}
-                {l ? ` ${l}` : ""}
-              </button>
               <button type="button" className={f(n === "repairs")} onClick={() => r("repairs")}>
                 {tr("수리 요청", "Repairs", "แจ้งซ่อม")}
                 {tickets.length ? ` ${tickets.length}` : ""}
@@ -401,69 +236,10 @@ export function ReportsMenu() {
             </div>
             <span className="flex items-center gap-1 text-[11px] text-muted">
               <SparklesIcon size={11} />
-              {n === "repairs"
-                ? tr("기계를 누르면 카드가 열립니다", "Click a machine to open its card", "คลิกเครื่องเพื่อเปิดการ์ด")
-                : n === "reports"
-                  ? tr("Jev 자동 분류", "Jev auto-triage", "Jev คัดแยกอัตโนมัติ")
-                  : tr("Jev 구간·영향 판독", "Jev reads segment & impact", "Jev อ่านช่วงถนนและผลกระทบ")}
+              {tr("기계를 누르면 카드가 열립니다", "Click a machine to open its card", "คลิกเครื่องเพื่อเปิดการ์ด")}
             </span>
           </div>
-          {n !== "repairs" && (
-            <form
-              className="flex gap-1.5 px-1.5 pb-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                d();
-              }}
-            >
-              <input
-                value={i}
-                onChange={(e) => a(e.target.value)}
-                placeholder={
-                  n === "reports"
-                    ? tr(
-                        `${SITES[o].code} 현장 보고 입력 (예: 3번 도크 바닥 미끄러움)`,
-                        `${SITES[o].code} field report (e.g. Dock 3 floor is slippery)`,
-                        `รายงานหน้างาน ${SITES[o].code} (เช่น Dock 3 floor is slippery)`,
-                      )
-                    : tr(
-                        "교통·기상 정보 입력 (예: 이천IC 사고로 2개 차로 통제)",
-                        "Traffic or weather info (e.g. Crash at Icheon IC, 2 lanes closed)",
-                        "ข้อมูลจราจรหรือสภาพอากาศ (เช่น Crash at Icheon IC, 2 lanes closed)",
-                      )
-                }
-                aria-label={
-                  n === "reports"
-                    ? tr("현장 보고 입력", "Enter field report", "ป้อนรายงานหน้างาน")
-                    : tr("돌발 상황 입력", "Enter incident", "ป้อนเหตุฉุกเฉิน")
-                }
-                className="h-8 min-w-0 flex-1 rounded-lg border border-line px-2 text-[12px] outline-none focus:border-brand"
-              />
-              <button
-                type="submit"
-                className="h-8 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-white"
-              >
-                {n === "reports" ? tr("보고", "Report", "รายงาน") : tr("전달", "Send", "ส่ง")}
-              </button>
-            </form>
-          )}
           <div className="scroll-thin max-h-[420px] space-y-0.5 overflow-y-auto">
-            {n === "reports" && s.slice(0, 14).map((e) => <ReportRow r={e} key={e.id} />)}
-            {n === "reports" && !s.length && (
-              <div className="px-2 py-6 text-center text-[12px] text-muted">
-                {tr("아직 보고가 없습니다", "No reports yet", "ยังไม่มีรายงาน")}
-              </div>
-            )}
-            {n === "incidents" && u.slice(0, 12).map((e) => <IncidentRow i={e} key={e.id} />)}
-            {n === "incidents" && !u.length && (
-              <div className="px-2 py-6 text-center text-[12px] text-muted">
-                {tr(
-                  "들어온 교통·기상 정보가 없습니다",
-                  "No traffic or weather info yet",
-                  "ยังไม่มีข้อมูลจราจรหรือสภาพอากาศ",
-                )}
-              </div>
-            )}
             {n === "repairs" &&
               tickets.slice(0, 14).map((tk) => {
                 const it = fItems.find((x) => x.id === tk.machineId);
@@ -512,6 +288,8 @@ export function ReportsMenu() {
 }
 export function Header() {
   useUi((e) => e.tick);
+  // polls the ERP proxies once a minute, for every page that shows the header
+  useErpTicker();
   return (
     <header className="pointer-events-auto absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-4 border-b border-line bg-white/95 px-4 backdrop-blur">
       <div className="flex shrink-0 items-center gap-2">
@@ -535,23 +313,11 @@ export function Header() {
           className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-line-2 px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-brand-soft hover:text-brand"
         >
           <WarehouseIcon size={14} />
-          {tr("공장", "Factory", "โรงงาน")}
+          {tr("레이아웃 설정", "Setup Layout", "Setup Layout")}
         </Link>
-        <BriefButton />
         <ApprovalsButton />
-        <SitePicker />
-        <SpeedControl />
-        <EnvMenu />
         <LangToggle />
         <ReportsMenu />
-        <div className="flex items-center gap-2 border-l border-line pl-3">
-          <Avatar size={32} />
-          <span className="hidden leading-tight 2xl:block">
-            <span className="block whitespace-nowrap text-[13px] font-semibold">{MANAGER.name}</span>
-            <span className="block whitespace-nowrap text-[11px] text-muted">{MANAGER.role}</span>
-          </span>
-          <ChevronDownIcon size={15} className="text-muted" />
-        </div>
       </div>
     </header>
   );

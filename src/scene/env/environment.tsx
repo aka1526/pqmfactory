@@ -4,7 +4,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  LineSegments,
   MathUtils,
   Object3D,
   Points,
@@ -13,7 +12,6 @@ import {
   Vector3,
 } from "three";
 import { tr } from "@/lib/i18n";
-import { seededRandom } from "@/lib/random";
 import { sim } from "@/lib/sim/world";
 import { useEnv } from "@/store/env-store";
 import { useUi } from "@/store/ui-store";
@@ -29,11 +27,6 @@ export const TIME_LABELS = {
   day: tr("낮", "Day", "กลางวัน"),
   sunset: tr("석양", "Sunset", "พระอาทิตย์ตก"),
   night: tr("야간", "Night", "กลางคืน"),
-};
-export const WEATHER_LABELS = {
-  clear: tr("맑음", "Clear", "แจ่มใส"),
-  rain: tr("비", "Rain", "ฝน"),
-  snow: tr("눈", "Snow", "หิมะ"),
 };
 export function seasonOf(e) {
   let t = e.getMonth() + 1;
@@ -55,17 +48,6 @@ export function timeOfDay(e, t) {
         ? "sunset"
         : "night";
 }
-export function weatherFor(e, t, n) {
-  let r = Math.floor(t / 3);
-  let i = seededRandom((e.getFullYear() * 1e4 + (e.getMonth() + 1) * 100 + e.getDate()) * 8 + r)();
-  let a = {
-    spring: [0.18, 0],
-    summer: [0.32, 0],
-    autumn: [0.18, 0],
-    winter: [0.05, 0.3],
-  }[n];
-  return i < a[1] ? "snow" : i < a[1] + a[0] ? "rain" : "clear";
-}
 export const HOUR_FOR_TIME = {
   day: () => 13,
   sunset: (e) => DAYLIGHT[e][1] - 0.15,
@@ -79,8 +61,7 @@ export function resolveEnv(e, t, n) {
   let i = (((n / 3600) % 24) + 24) % 24;
   let a = e.time === "auto" ? i : HOUR_FOR_TIME[e.time](r);
   let o = e.time === "auto" ? timeOfDay(a, r) : e.time;
-  let s = e.weather === "auto" ? weatherFor(t, i, r) : e.weather;
-  e.weather === "auto" && s === "snow" && r !== "winter" && (s = "rain");
+  let s = "clear";
   return {
     season: r,
     time: o,
@@ -110,84 +91,57 @@ export const SKY_COLORS = {
 };
 export function envPalette(e) {
   let [t, n]: any = SKY_COLORS[e.season];
-  let r: any;
-  if (
-    ((r =
-      e.time === "day"
+  return e.time === "day"
+    ? {
+        sunColor: e.season === "autumn" ? "#FFF2DE" : e.season === "winter" ? "#F2F5FF" : "#FFFDF6",
+        sunIntensity: e.season === "summer" ? 2.35 : e.season === "winter" ? 1.75 : 2.1,
+        hemiSky: "#FFFFFF",
+        hemiGround: e.season === "autumn" ? "#D2C9C0" : "#C3CCE6",
+        hemiIntensity: 1.55,
+        ambient: 0.3,
+        skyTop: t,
+        horizon: n,
+        sunGlow: 0.15,
+        night: 0,
+      }
+    : e.time === "sunset"
+      ? {
+          sunColor: "#FFAE6E",
+          sunIntensity: 2,
+          hemiSky: "#FFE4CF",
+          hemiGround: "#9C9BC0",
+          hemiIntensity: 1.25,
+          ambient: 0.26,
+          skyTop: "#6A78BE",
+          horizon: "#FFC08F",
+          sunGlow: 1,
+          night: 0.3,
+        }
+      : e.time === "dawn"
         ? {
-            sunColor: e.season === "autumn" ? "#FFF2DE" : e.season === "winter" ? "#F2F5FF" : "#FFFDF6",
-            sunIntensity: e.season === "summer" ? 2.35 : e.season === "winter" ? 1.75 : 2.1,
-            hemiSky: "#FFFFFF",
-            hemiGround: e.season === "autumn" ? "#D2C9C0" : "#C3CCE6",
-            hemiIntensity: 1.55,
-            ambient: 0.3,
-            skyTop: t,
-            horizon: n,
-            sunGlow: 0.15,
-            night: 0,
+            sunColor: "#FFC2A4",
+            sunIntensity: 1.2,
+            hemiSky: "#D8CCEB",
+            hemiGround: "#8389AE",
+            hemiIntensity: 0.95,
+            ambient: 0.2,
+            skyTop: "#7484C4",
+            horizon: "#F5C6BA",
+            sunGlow: 0.8,
+            night: 0.45,
           }
-        : e.time === "sunset"
-          ? {
-              sunColor: "#FFAE6E",
-              sunIntensity: 2,
-              hemiSky: "#FFE4CF",
-              hemiGround: "#9C9BC0",
-              hemiIntensity: 1.25,
-              ambient: 0.26,
-              skyTop: "#6A78BE",
-              horizon: "#FFC08F",
-              sunGlow: 1,
-              night: 0.3,
-            }
-          : e.time === "dawn"
-            ? {
-                sunColor: "#FFC2A4",
-                sunIntensity: 1.2,
-                hemiSky: "#D8CCEB",
-                hemiGround: "#8389AE",
-                hemiIntensity: 0.95,
-                ambient: 0.2,
-                skyTop: "#7484C4",
-                horizon: "#F5C6BA",
-                sunGlow: 0.8,
-                night: 0.45,
-              }
-            : {
-                sunColor: "#A9BEFF",
-                sunIntensity: 0.45,
-                hemiSky: "#56679C",
-                hemiGround: "#1E253D",
-                hemiIntensity: 0.78,
-                ambient: 0.14,
-                skyTop: "#070E26",
-                horizon: "#1D2A4E",
-                sunGlow: 0,
-                night: 1,
-              }),
-    e.weather === "rain")
-  ) {
-    let t = e.time === "night" ? "#151B2A" : "#8E97A9";
-    r = {
-      ...r,
-      sunIntensity: r.sunIntensity * 0.35,
-      hemiIntensity: r.hemiIntensity * 0.95,
-      hemiSky: lerpHex(r.hemiSky, "#B9C0CE", 0.6),
-      skyTop: lerpHex(r.skyTop, t, 0.75),
-      horizon: lerpHex(r.horizon, e.time === "night" ? "#222A3C" : "#AEB5C3", 0.75),
-      sunGlow: r.sunGlow * 0.15,
-    };
-  } else
-    e.weather === "snow" &&
-      (r = {
-        ...r,
-        sunIntensity: r.sunIntensity * 0.45,
-        hemiIntensity: r.hemiIntensity * 1.05,
-        hemiSky: lerpHex(r.hemiSky, "#F4F6FA", 0.6),
-        skyTop: lerpHex(r.skyTop, e.time === "night" ? "#20283A" : "#C6CDD9", 0.75),
-        horizon: lerpHex(r.horizon, e.time === "night" ? "#2C3447" : "#E2E6EE", 0.75),
-        sunGlow: r.sunGlow * 0.2,
-      });
-  return r;
+        : {
+            sunColor: "#A9BEFF",
+            sunIntensity: 0.45,
+            hemiSky: "#56679C",
+            hemiGround: "#1E253D",
+            hemiIntensity: 0.78,
+            ambient: 0.14,
+            skyTop: "#070E26",
+            horizon: "#1D2A4E",
+            sunGlow: 0,
+            night: 1,
+          };
 }
 export function lerpHex(e, t, n) {
   return "#" + new Color(e).lerp(new Color(t), n).getHexString();
@@ -195,8 +149,6 @@ export function lerpHex(e, t, n) {
 export const tmpColor2 = new Color();
 export function EnvTransition() {
   let e = useRef(envPalette(useEnv.getState().env));
-  let t = useRef(0);
-  let r = useRef(0);
   let i = useRef(null);
   let a = useRef(1);
   useFrame((n, o) => {
@@ -218,18 +170,16 @@ export function EnvTransition() {
           winter: -2,
         }[o.season] +
         (o.time === "night" ? -5 : o.time === "day" ? 3 : 0) +
-        (o.weather === "clear" ? 1 : -2);
+        1;
       sim.solar.season = o.season;
-      sim.solar.weather = o.weather;
+      sim.solar.weather = "clear";
       sim.solar.envHour = o.hour;
       e.current = envPalette(o);
-      t.current = o.weather === "snow" ? 1 : o.season === "winter" ? 0.62 : 0;
-      r.current = o.weather === "rain" ? 1 : o.weather === "snow" ? 0.15 : 0;
-      ENV_LIGHT.rain = +(o.weather === "rain");
-      ENV_LIGHT.snowfall = +(o.weather === "snow");
-      ENV_LIGHT.petals = +(o.season === "spring" && o.weather === "clear" && o.time !== "night");
-      ENV_LIGHT.leaves = +(o.season === "autumn" && o.weather === "clear" && o.time !== "night");
-      ENV_LIGHT.fogMul = o.weather === "clear" ? 1 : 0.55;
+      ENV_LIGHT.rain = 0;
+      ENV_LIGHT.snowfall = 0;
+      ENV_LIGHT.petals = +(o.season === "spring" && o.time !== "night");
+      ENV_LIGHT.leaves = +(o.season === "autumn" && o.time !== "night");
+      ENV_LIGHT.fogMul = 1;
       let { elevation: c, azimuth: l }: any = sunPosition(o.hour, o.season);
       let u = o.time === "night" ? 0.95 : Math.max(0.12, c);
       let d = o.time === "night" ? 2.3 : l;
@@ -250,12 +200,8 @@ export function EnvTransition() {
     ENV_LIGHT.sunGlow += (c.sunGlow - ENV_LIGHT.sunGlow) * s;
     ENV_LIGHT.night += (c.night - ENV_LIGHT.night) * s;
     ENV_UNIFORMS.uNight.value = ENV_LIGHT.night;
-    let l = t.current;
-    ENV_UNIFORMS.uSnow.value +=
-      (l - ENV_UNIFORMS.uSnow.value) * (1 - Math.exp(-o * (l > ENV_UNIFORMS.uSnow.value ? 0.35 : 0.2)));
-    let u = r.current;
-    ENV_UNIFORMS.uWet.value +=
-      (u - ENV_UNIFORMS.uWet.value) * (1 - Math.exp(-o * (u > ENV_UNIFORMS.uWet.value ? 0.8 : 0.25)));
+    ENV_UNIFORMS.uSnow.value *= 1 - s;
+    ENV_UNIFORMS.uWet.value *= 1 - s;
   });
   return null;
 }
@@ -332,7 +278,7 @@ export function Lights() {
         castShadow
         intensity={2.1}
         color="#FFFDF8"
-        shadow-mapSize={[4096, 4096]}
+        shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-95}
         shadow-camera-right={95}
         shadow-camera-top={95}
@@ -408,8 +354,7 @@ export function Sky() {
     r.uniforms.uSun.value.copy(ENV_LIGHT.sunDir);
     r.uniforms.uSunCol.value.copy(ENV_LIGHT.sunColor);
     r.uniforms.uGlow.value = ENV_LIGHT.sunGlow;
-    i.material.opacity =
-      Math.max(0, ENV_LIGHT.night - 0.4) * 1.4 * (1 - ENV_LIGHT.rain) * (1 - ENV_LIGHT.snowfall);
+    i.material.opacity = Math.max(0, ENV_LIGHT.night - 0.4) * 1.4;
   });
   return (
     <group ref={t}>
@@ -420,7 +365,6 @@ export function Sky() {
     </group>
   );
 }
-export const STAR_COUNT = 7e3;
 export const SNOW_COUNT = 5e3;
 export function useCameraAnchor() {
   let e = useThree((e) => e.controls) as any;
@@ -436,153 +380,6 @@ export function useCameraAnchor() {
     };
   };
 }
-export function Stars() {
-  let e = useCameraAnchor();
-  let { geo: t, mat: r }: any = useMemo(() => {
-    let e = new Float32Array(STAR_COUNT * 2 * 3);
-    let t = new Float32Array(STAR_COUNT * 2);
-    for (let n = 0; n < STAR_COUNT; n++) {
-      let r = [Math.random(), Math.random(), Math.random()];
-      e.set(r, n * 6);
-      e.set(r, n * 6 + 3);
-      t[n * 2 + 1] = 1;
-    }
-    let n = new BufferGeometry();
-    n.setAttribute("position", new BufferAttribute(new Float32Array(STAR_COUNT * 6), 3));
-    n.setAttribute("aBase", new BufferAttribute(e, 3));
-    n.setAttribute("aEnd", new BufferAttribute(t, 1));
-    return {
-      geo: n,
-      mat: new ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        uniforms: {
-          uTime: {
-            value: 0,
-          },
-          uCenter: {
-            value: new Vector3(),
-          },
-          uSize: {
-            value: 300,
-          },
-          uHeight: {
-            value: 120,
-          },
-          uLen: {
-            value: 1.6,
-          },
-          uAlpha: {
-            value: 0,
-          },
-          uColor: {
-            value: new Color("#C9D6EE"),
-          },
-        },
-        vertexShader:
-          "\n        uniform float uTime; uniform vec3 uCenter; uniform float uSize; uniform float uHeight; uniform float uLen;\n        attribute vec3 aBase; attribute float aEnd; varying float vEnd;\n        void main(){\n          vec3 p;\n          p.x = uCenter.x + mod(aBase.x * uSize - uCenter.x, uSize) - uSize * 0.5;\n          p.z = uCenter.z + mod(aBase.z * uSize - uCenter.z, uSize) - uSize * 0.5;\n          p.y = mod(aBase.y * uHeight - uTime * 38.0, uHeight);\n          p.y += aEnd * uLen;\n          p.x -= aEnd * uLen * 0.18;\n          vEnd = aEnd;\n          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);\n        }",
-        fragmentShader:
-          "uniform float uAlpha; uniform vec3 uColor; varying float vEnd; void main(){ gl_FragColor = vec4(uColor, uAlpha * (0.25 + 0.75 * vEnd)); }",
-      }),
-    };
-  }, []);
-  let i = useMemo(() => {
-    let e = new LineSegments(t, r);
-    e.frustumCulled = false;
-    return e;
-  }, [t, r]);
-  useFrame((t, n) => {
-    let a = r.uniforms.uAlpha;
-    if (
-      ((a.value += ((ENV_LIGHT.rain ? 0.55 : 0) - a.value) * (1 - Math.exp(-n * 1.5))),
-      (i.visible = a.value > 0.01),
-      !i.visible)
-    )
-      return;
-    let o = e();
-    r.uniforms.uTime.value += n;
-    r.uniforms.uCenter.value.copy(o.center);
-    r.uniforms.uSize.value = o.size;
-    r.uniforms.uHeight.value = o.height;
-    r.uniforms.uLen.value = Math.max(1.6, o.d / 90);
-    r.uniforms.uColor.value.set(ENV_LIGHT.night > 0.5 ? "#7C8BB0" : "#C9D6EE");
-  });
-  return <primitive object={i} />;
-}
-export function Snowfall() {
-  let e = useCameraAnchor();
-  let t = useMemo(() => {
-    let e = new Float32Array(SNOW_COUNT * 3);
-    let t = new Float32Array(SNOW_COUNT);
-    for (let n = 0; n < SNOW_COUNT; n++) {
-      e.set([Math.random(), Math.random(), Math.random()], n * 3);
-      t[n] = Math.random();
-    }
-    let n = new BufferGeometry();
-    n.setAttribute("position", new BufferAttribute(new Float32Array(SNOW_COUNT * 3), 3));
-    n.setAttribute("aBase", new BufferAttribute(e, 3));
-    n.setAttribute("aSeed", new BufferAttribute(t, 1));
-    let r = new ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        uTime: {
-          value: 0,
-        },
-        uCenter: {
-          value: new Vector3(),
-        },
-        uSize: {
-          value: 300,
-        },
-        uHeight: {
-          value: 120,
-        },
-        uFall: {
-          value: 2.2,
-        },
-        uPx: {
-          value: 6,
-        },
-        uAlpha: {
-          value: 0,
-        },
-        uMode: {
-          value: 0,
-        },
-        uCount: {
-          value: 1,
-        },
-      },
-      vertexShader:
-        "\n        uniform float uTime; uniform vec3 uCenter; uniform float uSize; uniform float uHeight; uniform float uFall; uniform float uPx; uniform float uCount;\n        attribute vec3 aBase; attribute float aSeed; varying float vSeed; varying float vKeep;\n        void main(){\n          vec3 p;\n          float sway = sin(uTime * (0.6 + aSeed) + aSeed * 30.0) * (2.0 + aSeed * 3.0);\n          p.x = uCenter.x + mod(aBase.x * uSize - uCenter.x + sway, uSize) - uSize * 0.5;\n          p.z = uCenter.z + mod(aBase.z * uSize - uCenter.z + cos(uTime * 0.7 + aSeed * 20.0) * 1.5, uSize) - uSize * 0.5;\n          p.y = mod(aBase.y * uHeight - uTime * uFall * (0.7 + aSeed * 0.6), uHeight);\n          vSeed = aSeed;\n          vKeep = step(aSeed, uCount);\n          vec4 mv = viewMatrix * vec4(p, 1.0);\n          gl_PointSize = min(uPx * (0.6 + aSeed * 0.8) * (300.0 / -mv.z), uPx * 2.2);\n          gl_Position = projectionMatrix * mv;\n        }",
-      fragmentShader:
-        "\n        uniform float uAlpha; uniform float uMode; varying float vSeed; varying float vKeep;\n        void main(){\n          if (vKeep < 0.5) discard;\n          vec2 q = gl_PointCoord - 0.5;\n          vec3 col = vec3(1.0);\n          float a;\n          if (uMode < 0.5) {\n            a = smoothstep(0.5, 0.15, length(q));\n          } else {\n            // 꽃잎·잎: 납작한 타원\n            float ang = vSeed * 6.283;\n            vec2 r = vec2(cos(ang) * q.x - sin(ang) * q.y, sin(ang) * q.x + cos(ang) * q.y);\n            a = smoothstep(0.5, 0.38, length(r * vec2(1.0, 2.2)));\n            if (uMode < 1.5) col = mix(vec3(1.0, 0.78, 0.86), vec3(1.0, 0.92, 0.95), vSeed);\n            else col = vSeed < 0.33 ? vec3(0.93, 0.42, 0.18) : vSeed < 0.66 ? vec3(0.96, 0.75, 0.2) : vec3(0.78, 0.25, 0.16);\n          }\n          if (a < 0.02) discard;\n          gl_FragColor = vec4(col, a * uAlpha);\n        }",
-    });
-    let i = new Points(n, r);
-    i.frustumCulled = false;
-    return i;
-  }, []);
-  useFrame((n, r) => {
-    let i = t.material;
-    let a = ENV_LIGHT.snowfall ? 0 : ENV_LIGHT.petals ? 1 : ENV_LIGHT.leaves ? 2 : -1;
-    let o = e();
-    let s = a === 0 ? 0.95 : a > 0 && o.d < 420 ? 0.9 : 0;
-    a >= 0 && (i.uniforms.uMode.value = a);
-    let c = i.uniforms.uAlpha;
-    if (((c.value += (s - c.value) * (1 - Math.exp(-r * 1.2))), (t.visible = c.value > 0.01), !t.visible))
-      return;
-    let l = e();
-    i.uniforms.uTime.value += r;
-    i.uniforms.uCenter.value.copy(l.center);
-    i.uniforms.uSize.value = l.size;
-    i.uniforms.uHeight.value = l.height;
-    i.uniforms.uCount.value = a === 0 ? 1 : 0.14;
-    i.uniforms.uFall.value = a === 0 ? 3.2 : 2.2;
-    i.uniforms.uPx.value = (a === 0 ? 2.4 : 3.4) * Math.max(1, l.d / 160);
-  });
-  return <primitive object={t} />;
-}
 export function Environment() {
   return (
     <>
@@ -590,8 +387,6 @@ export function Environment() {
       <FogTuner />
       <Lights />
       <Sky />
-      <Stars />
-      <Snowfall />
     </>
   );
 }

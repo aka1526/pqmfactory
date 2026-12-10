@@ -59,7 +59,6 @@ export function FlowStrip() {
   let t = useUi((e) => e.view);
   let n = useUi((e) => e.tour);
   let r = useUi((e) => e.flowStep);
-  let i = useUi((e) => e.center);
   let [a, o]: any = useState(true);
   let [s, c]: any = useState({
     view: t,
@@ -75,36 +74,29 @@ export function FlowStrip() {
   let u = siteFlow(l.site, l.view);
   let d = useRef(0);
   let [, f]: any = useState(0);
-  if (
-    (useEffect(() => {
-      if (n === null) return;
-      d.current = performance.now();
-      let e = window.setTimeout(() => {
-        let e = useUi.getState();
-        if (e.tour === null) return;
-        let t = siteFlow(s.site, s.view);
-        let r = (n + 1) % t.length;
-        focusFlowStep(t[r], s);
-        e.setTour(r);
-      }, FLOW_STEP_MS);
-      let t = window.setInterval(() => f((e) => e + 1), 200);
-      return () => {
-        window.clearTimeout(e);
-        window.clearInterval(t);
-      };
-    }, [n, s]),
-    useEffect(() => {
-      let n = useUi.getState();
-      n.tour === null
-        ? n.setFlowStep(null)
-        : s.view === "site" && (t !== "site" || e !== s.site) && n.setTour(null);
-    }, [e, t, s]),
-    useEffect(() => {
-      i && useUi.getState().tour !== null && useUi.getState().setTour(null);
-    }, [i]),
-    i)
-  )
-    return null;
+  useEffect(() => {
+    if (n === null) return;
+    d.current = performance.now();
+    let e = window.setTimeout(() => {
+      let e = useUi.getState();
+      if (e.tour === null) return;
+      let t = siteFlow(s.site, s.view);
+      let r = (n + 1) % t.length;
+      focusFlowStep(t[r], s);
+      e.setTour(r);
+    }, FLOW_STEP_MS);
+    let t = window.setInterval(() => f((e) => e + 1), 200);
+    return () => {
+      window.clearTimeout(e);
+      window.clearInterval(t);
+    };
+  }, [n, s]);
+  useEffect(() => {
+    let n = useUi.getState();
+    n.tour === null
+      ? n.setFlowStep(null)
+      : s.view === "site" && (t !== "site" || e !== s.site) && n.setTour(null);
+  }, [e, t, s]);
   let p = () => {
     let n = {
       view: t,

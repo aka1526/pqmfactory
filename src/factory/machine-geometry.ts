@@ -275,6 +275,64 @@ function parts(kind: MachineKind): BufferGeometry[] {
         box(0.3, 0.3, 0.3, 0, 1.1, -d * 0.06, DARK),
         ...panel(w * 0.3, 0.55, d * 0.44, 0.42),
       ];
+    case "contour":
+      return [
+        // cabinet base on a dark plinth, like a benchtop contour measuring machine
+        box(w * 0.94, 0.2, d * 0.9, 0, 0, 0, DARK),
+        box(w * 0.92, 0.7, d * 0.85, 0, 0.2, 0, BODY),
+        box(w * 0.92, 0.05, d * 0.85, 0, 0.9, 0, color),
+        // black granite measuring table with a work piece under the stylus
+        box(w * 0.55, 0.1, d * 0.7, -w * 0.15, 0.95, 0, GLASS),
+        box(0.3, 0.08, 0.22, -w * 0.2, 1.05, 0.05, ORANGE),
+        // tall rear column carrying the tracing carriage
+        box(0.32, 1.9, 0.4, w * 0.28, 0.2, -d * 0.28, BODY),
+        box(0.36, 0.12, 0.44, w * 0.28, 2.0, -d * 0.28, color),
+        // horizontal carriage reaching over the table
+        box(w * 0.75, 0.28, 0.3, -w * 0.1, 1.8, -d * 0.28, BODY),
+        box(w * 0.75, 0.08, 0.32, -w * 0.1, 1.94, -d * 0.28, color),
+        // vertical tracing probe with a ruby tip
+        box(0.18, 0.9, 0.16, -w * 0.2, 0.95, -d * 0.28, DARK),
+        cyl(0.03, 0.35, -w * 0.2, 0.85, -d * 0.28, STEEL),
+        cyl(0.045, 0.05, -w * 0.2, 0.65, -d * 0.28, RED),
+        ...panel(w * 0.3, 0.55, d * 0.44, 0.44),
+      ];
+    case "caulking":
+      return [
+        // heavy base and bench
+        box(w * 0.92, 0.2, d * 0.9, 0, 0, 0, DARK),
+        box(w * 0.8, 0.75, d * 0.7, 0, 0.2, d * 0.05, BODY),
+        // work table with a fixture and a work piece
+        box(w * 0.6, 0.08, d * 0.55, 0, 0.95, d * 0.05, STEEL),
+        box(0.4, 0.14, 0.3, 0, 1.03, d * 0.05, ORANGE),
+        // rear C-frame column and the head housing
+        box(0.4, 1.9, 0.4, 0, 0.2, -d * 0.32, color),
+        box(0.55, 0.45, 0.7, 0, 1.75, -d * 0.12, color),
+        // hydraulic ram with a caulking punch above the work piece
+        cyl(0.13, 0.4, 0, 1.4, d * 0.05, STEEL),
+        cyl(0.05, 0.3, 0, 1.12, d * 0.05, RED),
+        // control panel on the front right
+        ...panel(w * 0.3, 0.55, d * 0.44, 0.44),
+      ];
+    case "argonWelding":
+      return [
+        box(w * 0.92, 0.1, d * 0.9, 0, 0, 0, DARK),
+        // welding bench with a clamped work piece
+        box(w * 0.62, 0.8, d * 0.6, -w * 0.12, 0.1, d * 0.05, STEEL),
+        box(w * 0.62, 0.06, d * 0.6, -w * 0.12, 0.9, d * 0.05, BODY),
+        box(0.5, 0.14, 0.3, -w * 0.12, 0.96, d * 0.05, ORANGE),
+        // TIG torch on a swing arm over the work piece
+        box(0.1, 1.5, 0.1, -w * 0.38, 0.1, -d * 0.3, color),
+        slab(0.9, 0.08, 0.08, -w * 0.12, 1.55, -d * 0.3, color, { rz: -0.12 }),
+        cyl(0.04, 0.5, -w * 0.12 + 0.2, 1.15, d * 0.02, STEEL),
+        cyl(0.02, 0.12, -w * 0.12 + 0.2, 1.0, d * 0.02, RED),
+        // argon cylinder with a regulator, chained to the frame
+        cyl(0.16, 1.3, w * 0.38, 0.1, -d * 0.3, color),
+        cyl(0.07, 0.14, w * 0.38, 1.4, -d * 0.3, STEEL),
+        box(0.12, 0.1, 0.08, w * 0.38, 1.54, -d * 0.3, DARK),
+        // inverter power source with a control panel
+        box(0.5, 0.9, 0.5, w * 0.34, 0.1, d * 0.3, BODY),
+        ...panel(w * 0.3, 0.55, d * 0.44, 0.44),
+      ];
   }
 }
 

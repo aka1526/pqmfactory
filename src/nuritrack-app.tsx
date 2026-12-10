@@ -7,7 +7,6 @@ import { Scene } from "@/scene/scene";
 import { useEnv } from "@/store/env-store";
 import { useUi } from "@/store/ui-store";
 import { ApprovalsPanel } from "@/ui/approvals-panel";
-import { CenterPanel } from "@/ui/center-panel";
 import { Header } from "@/ui/header";
 import { Inspector } from "@/ui/inspector/inspector";
 import { CncKpi } from "@/ui/cnc-cards";
@@ -58,7 +57,6 @@ export function App() {
         {t && <Inspector />}
         {t && <CncMonitor onPick={showMachineInWorld} />}
         {t && <Timeline />}
-        <CenterPanel />
         <ApprovalsPanel />
         <Toast />
       </div>

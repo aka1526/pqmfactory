@@ -75,10 +75,21 @@ function speak(text: string) {
 }
 
 const machineName = (machineId: string) =>
-  useFactory.getState().items.find((i) => i.id === machineId)?.name ?? machineId;
+  useFactory.getState().items.find((i) => i.id === machineId)?.name ??
+  machineId.replace(/^erp:/, "");
 
 // last announcement time per machine, so reminders keep their 60 s rhythm
 const lastSpoken = new Map<string, number>();
+
+/**
+ * Announce a fresh breakdown by machine code alone, for ERP machines that have no spot on the
+ * saved layout yet. The spoken text is the same; reminders key off "erp:<code>".
+ */
+export function announceBreakdownCode(code: string, sound: boolean) {
+  if (!sound) return;
+  speak(`Attention. Machine ${speakableCode(code)} is down. Repair requested.`);
+  lastSpoken.set(`erp:${code.replace(/\s+/g, "").toUpperCase()}`, Date.now());
+}
 let initialized = false;
 
 /** Announce a fresh breakdown, naming the machine: "Machine MC-014 is down." */

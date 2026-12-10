@@ -2,9 +2,10 @@ import { ChevronDownIcon, ChevronUpIcon, WrenchIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { voiceAvailable } from "@/factory/alerts";
 import { isMachineKind, MACHINES, type MachineKind } from "@/factory/catalog";
+import { codeKey, erpTicketAsTicket, useErp, useMachineName } from "@/factory/erp";
 import { clockTime, useFaults, type RepairTicket } from "@/factory/faults";
-import { productionOf, type Production } from "@/factory/production";
-import { staffing, useFactory, type FactoryItem } from "@/factory/store";
+import { erpProductionOf, productionOf, type Production } from "@/factory/production";
+import { isMcMachine, staffing, useFactory, type FactoryItem } from "@/factory/store";
 import { isTh, tr } from "@/lib/i18n";
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -12,17 +13,19 @@ const num = (n: number) => n.toLocaleString("en-US");
 export const STATE_LABEL: Record<Production["state"], string> = {
   running: tr("가동 중", "Running", "เดินเครื่อง"),
   idle: tr("대기", "Idle", "หยุดรอ"),
+  off: tr("가동 중지", "Off", "ปิดเครื่อง"),
   down: tr("고장 · 수리 요청", "Down · repair requested", "เครื่องเสีย · แจ้งซ่อมแล้ว"),
   repair: tr("수리 중", "Under repair", "กำลังซ่อม"),
 };
 export const STATE_DOT: Record<Production["state"], string> = {
   running: "bg-ok",
   idle: "bg-faint",
+  off: "bg-line",
   down: "bg-bad",
   repair: "bg-warn",
 };
 
-/** Production figures for every machine, recomputed every few seconds. */
+/** Production figures for every machine, recomputed every few seconds; ERP rows win over the simulation. */
 export function useAllProduction() {
   const items = useFactory((s) => s.items);
   const shift = useFactory((s) => s.shift);
@@ -30,19 +33,20 @@ export function useAllProduction() {
   const perWorker = useFactory((s) => s.machinesPerWorker);
   const open = useFaults((s) => s.open);
   const downSec = useFaults((s) => s.downSec);
+  const erpAt = useErp((s) => s.fetchedAt);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 5000);
     return () => clearInterval(t);
   }, []);
   return useMemo(() => {
-    const machines = items.filter((i) => isMachineKind(i.kind));
-    const running = staffing(items, staff, perWorker).runningIds;
-    return machines.map((item) => ({
-      item,
-      data: productionOf(item, shift, running.has(item.id), now, open[item.id], downSec[item.id] ?? 0),
-    }));
-  }, [items, shift, staff, perWorker, open, downSec, now]);
+    const machines = items.filter(isMcMachine);
+    const running = staffing(items, useErp.getState().status, perWorker).runningIds;
+    return machines.map((item) => {
+      const sim = productionOf(item, shift, running.has(item.id), now, open[item.id], downSec[item.id] ?? 0);
+      return { item, data: erpProductionOf(item, sim) };
+    });
+  }, [items, shift, staff, perWorker, open, downSec, now, erpAt]);
 }
 
 function TicketRow({ ticket, item }: { ticket: RepairTicket; item?: FactoryItem }) {
@@ -92,12 +96,17 @@ export function ProductionBoard() {
   const rows = useAllProduction();
   const open = useFaults((s) => s.open);
   const closed = useFaults((s) => s.closed);
-  const random = useFaults((s) => s.random);
   const sound = useFaults((s) => s.sound);
   const items = useFactory((s) => s.items);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const erpTickets = useErp((s) => s.tickets);
+  const erpAt = useErp((s) => s.fetchedAt);
+  const byCode = useMemo(
+    () => new Map(items.map((i) => [codeKey(i.name ?? ""), i] as const)),
+    [items],
+  );
   const counts = useMemo(() => {
-    const c = { running: 0, idle: 0, down: 0, repair: 0 } as Record<Production["state"], number>;
+    const c = { running: 0, idle: 0, off: 0, down: 0, repair: 0 } as Record<Production["state"], number>;
     let ok = 0;
     let ng = 0;
     for (const r of rows) {
@@ -107,10 +116,22 @@ export function ProductionBoard() {
     }
     return { ...c, ok, ng };
   }, [rows]);
-  const tickets = useMemo(
-    () => [...Object.values(open).sort((a, b) => b.reportedAt - a.reportedAt), ...closed],
-    [open, closed],
-  );
+  // ERP tickets first (layout machines only), then simulated ones for machines without an ERP ticket
+  const tickets = useMemo(() => {
+    const erp = Object.values(erpTickets)
+      .sort((a, b) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt))
+      .flatMap((t) => {
+        const it = byCode.get(codeKey(t.machineCode));
+        return it ? [erpTicketAsTicket(t, it.id)] : [];
+      });
+    const sim = Object.values(open)
+      .filter((t) => {
+        const it = byId.get(t.machineId);
+        return !(it && erpTickets[codeKey(it.name ?? "")]);
+      })
+      .sort((a, b) => b.reportedAt - a.reportedAt);
+    return [...erp, ...sim, ...closed];
+  }, [erpTickets, erpAt, byCode, byId, open, closed]);
   const sorted = useMemo(() => {
     const list = [...rows];
     if (sort === "code")
@@ -167,13 +188,15 @@ export function ProductionBoard() {
           {tabButton("output", tr("설비별 Output", "Output per machine", "Output แต่ละเครื่อง"))}
         </div>
         <div className="num ml-1 flex items-center gap-3 text-[11.5px] text-ink-2">
-          {(["running", "idle", "down", "repair"] as const).map((k) => (
+          {(["running", "idle", "off", "down", "repair"] as const).map((k) => (
             <span key={k} className="flex items-center gap-1">
               <i className={`h-2 w-2 rounded-full ${STATE_DOT[k]}`} />
               {k === "running"
                 ? tr("가동", "Running", "เดินเครื่อง")
                 : k === "idle"
                   ? tr("대기", "Idle", "หยุดรอ")
+                  : k === "off"
+                    ? tr("중지", "Off", "ปิด")
                   : k === "down"
                     ? tr("고장", "Down", "เสีย")
                     : tr("수리", "Repair", "ซ่อม")}{" "}
@@ -187,17 +210,8 @@ export function ProductionBoard() {
             NG <b className="text-bad">{num(counts.ng)}</b>
           </span>
         </div>
-        <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11.5px] font-semibold text-ink-2">
-          <input
-            type="checkbox"
-            checked={random}
-            onChange={(e) => useFaults.getState().setRandom(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[#2f55e6]"
-          />
-          {tr("무작위 고장", "Random breakdowns", "สุ่มเครื่องเสีย")}
-        </label>
         <label
-          className="flex cursor-pointer items-center gap-1.5 text-[11.5px] font-semibold text-ink-2"
+          className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11.5px] font-semibold text-ink-2"
           title={
             isTh && !voiceAvailable()
               ? tr(
@@ -268,7 +282,7 @@ export function ProductionBoard() {
                     title={STATE_LABEL[data.state]}
                   />
                   <span className="truncate">
-                    {MACHINES[item.kind as MachineKind].label} · {data.jobName}
+                    <ErpName item={item} /> · {data.jobName}
                   </span>
                 </span>
                 <span className="w-[52px] shrink-0 text-right text-muted">{num(data.plan)}</span>
@@ -292,4 +306,9 @@ export function ProductionBoard() {
       )}
     </section>
   );
+}
+
+/** Machine type column: the ERP's machine name, falling back to the layout's type label. */
+export function ErpName({ item }: { item: { name?: string; kind: string } }) {
+  return <>{useMachineName(item.name, MACHINES[item.kind as MachineKind].label)}</>;
 }

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useFactory } from "@/factory/store";
 import { tr } from "@/lib/i18n";
 import { sim } from "@/lib/sim/world";
 export const useUi = create<any>((e, t) => ({
@@ -31,12 +32,16 @@ export const useUi = create<any>((e, t) => ({
     e({
       jevOpen: t,
     }),
-  center: null,
-  openCenter: (t) =>
-    e({
-      center: t,
-    }),
   select: (n, r) => {
+    // picking a machine from search: open its card and fly the camera to it on the factory
+    // plot; ERP machines that are not on the layout yet just fly to the factory overview
+    if (n?.kind === "machine") {
+      void import("@/scene/factory/factory-site").then((m) => {
+        const item = useFactory.getState().items.find((x) => x.id === n.id);
+        item ? m.showMachineInWorld(item) : m.flyToFactory();
+      });
+      return;
+    }
     let i: any = {
       selected: n,
       follow:
@@ -153,12 +158,11 @@ export const useUi = create<any>((e, t) => ({
     e({
       flowStep: t,
     }),
-  labels: true,
+  labels: false,
   lens: "vehicles",
   setLens: (t) =>
     e({
       lens: t,
-      labels: true,
     }),
   panels: true,
   beaconMode: "kind",
@@ -192,13 +196,9 @@ export const useUi = create<any>((e, t) => ({
         ...n,
       },
     }),
-  notify: (n) =>
-    e({
-      toast: {
-        text: n,
-        n: (t().toast?.n ?? 0) + 1,
-      },
-    }),
+  // every toast came from the old logistics demo (parcel, sea and air journeys, traffic incidents,
+  // the welcome hint), so none of them are shown any more
+  notify: (_n) => {},
   bump: () =>
     e({
       tick: t().tick + 1,

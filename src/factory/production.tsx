@@ -1,17 +1,19 @@
 import { XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { isMachineKind, MACHINES, type MachineKind } from "@/factory/catalog";
+import { ErpName } from "@/factory/board";
+import { codeKey, erpTicketAsTicket, useErp } from "@/factory/erp";
 import { clockTime, useFaults, type RepairTicket } from "@/factory/faults";
-import { plantName, plantOfLine, staffing, useFactory, type FactoryItem, type Shift } from "@/factory/store";
+import { isMcMachine, plantName, plantOfLine, staffing, useFactory, type FactoryItem, type Shift } from "@/factory/store";
 import { tr } from "@/lib/i18n";
 import { isPlantBreak } from "@/lib/worktime";
 
 /**
  * Daily production figures for one machine.
  *
- * There is no production system connected yet, so the numbers are simulated: they are derived from
- * the machine id (always the same for the same machine) and from how far the shift has progressed
- * on this computer's clock. Replace `productionOf` with real data when a source is available.
+ * Figures come from the ERP when a machine with this layout code has a status row there; the rest
+ * are simulated: they are derived from the machine id and how far the shift has progressed on this
+ * computer's clock. `source` says which one produced the row.
  */
 export type Production = {
   machineCode: string;
@@ -29,11 +31,13 @@ export type Production = {
   line?: number;
   running: boolean;
   /** running, idle (no operator), down (broken, repair requested) or repair (being repaired). */
-  state: "running" | "idle" | "down" | "repair";
+  state: "running" | "idle" | "down" | "repair" | "off";
   /** Open repair ticket, if the machine is broken down. */
   ticket?: RepairTicket;
   /** Breakdowns since the page was opened. */
   breakdowns: number;
+  /** "live" = from the ERP (read-only), "sim" = built-in simulation. */
+  source: "sim" | "live";
 };
 
 const JOBS: Record<MachineKind, [string, string][]> = {
@@ -86,6 +90,18 @@ const JOBS: Record<MachineKind, [string, string][]> = {
     [tr("프로파일 투영 검사", "Profile projection check", "ฉายตรวจโปรไฟล์"), "PJ"],
     [tr("나사 각도 검사", "Thread angle check", "ตรวจมุมเกลียว"), "TH"],
   ],
+  contour: [
+    [tr("윤곽 형상 검사", "Contour profile check", "ตรวจรอย contour"), "CT"],
+    [tr("라운드 교정 검사", "Roundness calibration check", "ตรวจสอบความกลม"), "RD"],
+  ],
+  caulking: [
+    [tr("코킹 체결", "Caulking joint", "ย้ำยึดชิ้นงาน"), "CK"],
+    [tr("리벳 코킹", "Rivet caulking", "ย้ำหมุด"), "RV"],
+  ],
+  argonWelding: [
+    [tr("아르곤 용접", "Argon (TIG) welding", "เชื่อมอาร์กอน (TIG)"), "AW"],
+    [tr("스테인리스 용접", "Stainless welding", "เชื่อมสเตนเลส"), "SW"],
+  ],
 };
 
 /** Typical seconds per piece for each machine family: [fastest, slowest]. */
@@ -102,6 +118,9 @@ const CYCLE: Record<MachineKind, [number, number]> = {
   polishing: [35, 90],
   cmm: [90, 240],
   profile: [40, 120],
+  contour: [60, 180],
+  caulking: [10, 35],
+  argonWelding: [40, 120],
 };
 
 const OPERATORS = [
@@ -192,6 +211,61 @@ export function productionOf(
         : "idle",
     ticket,
     breakdowns,
+    source: "sim",
+  };
+}
+
+/**
+ * The ERP row for this machine, shaped as a Production. The layout's machine code is the key, so
+ * rows for machines that are not in the layout are ignored. Returns null when the ERP has no row
+ * (the caller then keeps the simulation).
+ */
+export function erpProductionOf(item: FactoryItem, sim: Production): Production {
+  const erp = useErp.getState();
+  const key = codeKey(item.name ?? "");
+  const row = erp.status[key];
+  // two layout items with the same machine code must not count the ERP row twice: only the first
+  // item in the layout carries the figures, the copy shows as an empty machine
+  const copy = useFactory.getState().items.find((i) => i.name && codeKey(i.name) === key)?.id !== item.id;
+  // no ERP row (or ERP not loaded yet): show an empty idle machine, never invented figures
+  if (!row || copy)
+    return {
+      machineCode: sim.machineCode,
+      jobName: "-",
+      operator: "-",
+      itemCode: "-",
+      plan: 0,
+      ok: 0,
+      ng: 0,
+      diff: 0,
+      cycleTime: 0,
+      line: item.line ?? row?.line,
+      running: false,
+      state: erp.tickets[key] && !copy ? "down" : "off",
+      ticket: erp.tickets[key] && !copy ? erpTicketAsTicket(erp.tickets[key], item.id) : undefined,
+      breakdowns: 0,
+      source: "live",
+    };
+  const t = erp.tickets[key];
+  return {
+    machineCode: sim.machineCode,
+    jobName: row.jobName,
+    operator: row.operator,
+    itemCode: row.itemCode,
+    // a negative figure from the ERP is invalid; the ERP's own report shows it as zero
+    plan: Math.max(0, row.plan),
+    ok: Math.max(0, row.ok),
+    ng: Math.max(0, row.ng),
+    diff: row.diff,
+    cycleTime: row.cycleTime,
+    // the line set on the layout machine wins (editable in the editor); the ERP's line is the fallback
+    line: item.line ?? row.line ?? undefined,
+    running: row.state === "running",
+    // a machine with no plan this shift is switched off, unless it is broken
+    state: row.plan <= 0 && (row.state === "running" || row.state === "idle") ? "off" : row.state,
+    ticket: t ? erpTicketAsTicket(t, item.id) : undefined,
+    breakdowns: t ? 1 : 0,
+    source: "live",
   };
 }
 
@@ -227,23 +301,26 @@ export function useProduction(id: string | null) {
   const ticket = useFaults((s) => (id ? s.open[id] : undefined));
   const downSec = useFaults((s) => (id ? (s.downSec[id] ?? 0) : 0));
   const breakdowns = useFaults((s) => (id ? (s.count[id] ?? 0) : 0));
+  const erpAt = useErp((s) => s.fetchedAt);
   const now = useNow();
   return useMemo(() => {
     const item = items.find((i) => i.id === id);
-    if (!item || !isMachineKind(item.kind)) return null;
-    const running = staffing(items, staff, perWorker).runningIds.has(item.id);
-    return { item, shift, data: productionOf(item, shift, running, now, ticket, downSec, breakdowns) };
-  }, [items, id, shift, staff, perWorker, now, ticket, downSec, breakdowns]);
+    if (!item || !isMcMachine(item)) return null;
+    const running = staffing(items, useErp.getState().status, perWorker).runningIds.has(item.id);
+    const sim = productionOf(item, shift, running, now, ticket, downSec, breakdowns);
+    return { item, shift, data: erpProductionOf(item, sim) };
+  }, [items, id, shift, staff, perWorker, now, ticket, downSec, breakdowns, erpAt]);
 }
 
 const STATE_TEXT: Record<Production["state"], string> = {
   running: tr("가동 중", "Running", "กำลังเดินเครื่อง"),
   idle: tr("대기", "Idle", "หยุดรอ"),
+  off: tr("가동 중지", "Off", "ปิดเครื่อง"),
   down: tr("고장 · 수리 요청", "Down · repair requested", "เครื่องเสีย · แจ้งซ่อมแล้ว"),
   repair: tr("수리 중", "Under repair", "กำลังซ่อม"),
 };
 
-/** Repair ticket of a broken machine, with buttons to raise or close a request by hand. */
+/** Repair ticket of a broken machine: read-only, straight from the ERP. */
 export function RepairBlock({ id, data }: { id: string; data: Production }) {
   const t = data.ticket;
   return (
@@ -266,43 +343,13 @@ export function RepairBlock({ id, data }: { id: string; data: Production }) {
           </div>
         </div>
       )}
-      <div className="mt-2 flex items-center gap-2">
-        {t ? (
-          <>
-            {t.state === "reported" && !t.acceptedAt && (
-              <button
-                type="button"
-                onClick={() => useFaults.getState().accept(id)}
-                className="h-8 flex-1 rounded-lg bg-warn-soft text-[12px] font-semibold text-warn hover:brightness-95"
-              >
-                {tr("작업 수락", "Accept job", "รับงาน")}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => useFaults.getState().close(id)}
-              className="h-8 flex-1 rounded-lg bg-ok-soft text-[12px] font-semibold text-ok hover:brightness-95"
-            >
-              {tr("수리 완료 처리", "Mark repaired", "ปิดงานซ่อม (ซ่อมเสร็จ)")}
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => useFaults.getState().report(id, true)}
-            className="h-8 flex-1 rounded-lg bg-bad-soft text-[12px] font-semibold text-bad hover:brightness-95"
-          >
-            {tr("고장 신고 · 수리 요청", "Report breakdown", "แจ้งเครื่องเสีย · แจ้งซ่อม")}
-          </button>
-        )}
-        <span className="num shrink-0 text-[11px] text-muted">
+        <p className="num mt-2 text-right text-[11px] text-muted">
           {tr(
-            `오늘 고장 ${data.breakdowns}회`,
-            `${data.breakdowns} today`,
-            `เสียวันนี้ ${data.breakdowns} ครั้ง`,
+            "ข้อมูลจากระบบแจ้งซ่อม (ERP) — อ่านอย่างเดียว",
+            "Live from the ERP repair system — read-only",
+            "ข้อมูลจากระบบแจ้งซ่อม (ERP) — อ่านอย่างเดียว",
           )}
-        </span>
-      </div>
+        </p>
     </div>
   );
 }
@@ -315,7 +362,7 @@ export function ProductionRows({ data }: { data: Production }) {
       <Row label={tr("설비 코드", "Machine code", "รหัสเครื่อง")} strong>
         {data.machineCode}
       </Row>
-      <Row label={tr("작업명", "Job name", "ชื่องาน")}>{data.jobName}</Row>
+      <Row label={tr("품명", "Item name", "ชื่อชิ้นงาน")}>{data.jobName}</Row>
       <Row label={tr("작업자", "Operator", "ชื่อพนักงาน")}>{data.operator}</Row>
       <Row label={tr("품목 코드", "Item code", "รหัส Item")}>
         <span className="text-brand">{data.itemCode}</span>
@@ -348,10 +395,11 @@ export function ProductionRows({ data }: { data: Production }) {
 export function MachineCard() {
   const id = useFactory((s) => s.inspectId);
   const found = useProduction(id);
+  const erpAt = useErp((s) => s.fetchedAt);
   if (!found) return null;
   const { item, shift, data } = found;
   const spec = MACHINES[item.kind as MachineKind];
-  const pct = Math.min(100, Math.round((data.ok / data.plan) * 100));
+  const pct = Math.min(100, data.plan ? Math.round((data.ok / data.plan) * 100) : 0);
   return (
     <div>
       <div className="flex items-start gap-3">
@@ -362,7 +410,7 @@ export function MachineCard() {
           CNC
         </span>
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-[11px] font-bold text-brand">{spec.label}</div>
+          <div className="truncate text-[11px] font-bold text-brand"><ErpName item={item} /></div>
           <div className="truncate text-[18px] font-extrabold tracking-[-0.01em] text-ink">
             {data.machineCode}
           </div>
@@ -410,11 +458,17 @@ export function MachineCard() {
       </div>
       <RepairBlock id={item.id} data={data} />
       <p className="mt-2 border-t border-line-2 pt-2 text-[10.5px] leading-snug text-muted">
-        {tr(
-          "시뮬레이션 데이터입니다. DIFF = OK − 현재 시각까지의 계획 수량.",
-          "Simulated data. DIFF = OK − planned quantity up to now.",
-          "ข้อมูลจำลอง · DIFF = OK − จำนวนตามแผนถึงเวลาปัจจุบัน",
-        )}
+        {data.source === "live"
+          ? tr(
+              `ข้อมูลจาก ERP · อัปเดต ${clockTime(erpAt ?? Date.now()).slice(0, 5)} · DIFF = OK − จำนวนตามแผนถึงเวลาปัจจุบัน`,
+              `Live ERP data · updated ${clockTime(erpAt ?? Date.now()).slice(0, 5)} · DIFF = OK − planned quantity up to now.`,
+              `ข้อมูลจาก ERP · อัปเดต ${clockTime(erpAt ?? Date.now()).slice(0, 5)} · DIFF = OK − จำนวนตามแผนถึงเวลาปัจจุบัน`,
+            )
+          : tr(
+              "시뮬레이션 데이터입니다. DIFF = OK − 현재 시각까지의 계획 수량.",
+              "Simulated data. DIFF = OK − planned quantity up to now.",
+              "ข้อมูลจำลอง · DIFF = OK − จำนวนตามแผนถึงเวลาปัจจุบัน",
+            )}
       </p>
     </div>
   );

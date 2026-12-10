@@ -586,6 +586,21 @@ export function propParts(kind: StructureKind, w: number, d: number, gaps?: Wall
         { s: [0.26, 0.03, 0.42], p: [0.33, 0.6, 0], c: "#C9CFDA" },
         { s: [0.2, 0.02, 0.3], p: [0.33, 0.625, 0], c: "#FFFFFF" },
       ];
+    case "fileCabinet": {
+      // steel filing cabinet: recessed plinth, four drawers with bar handles and label slots
+      const out: Part[] = [
+        { s: [w - 0.14, 0.06, d - 0.06], p: [0, 0.03, 0], c: "#5B6274" },
+        { s: [w, 0.74, d], p: [0, 0.43, 0], c: "#AEB7C8" },
+        { s: [w, 0.04, d], p: [0, 0.82, 0], c: "#5B6274" },
+      ];
+      for (let i = 0; i < 4; i++) {
+        const y = 0.16 + i * 0.165;
+        out.push({ s: [w - 0.08, 0.15, 0.02], p: [0, y, d / 2 + 0.005], c: "#B9C2CE" });
+        out.push({ s: [0.34, 0.03, 0.03], p: [0, y + 0.04, d / 2 + 0.025], c: "#3A4152" });
+        out.push({ s: [0.16, 0.05, 0.01], p: [-w / 2 + 0.24, y + 0.04, d / 2 + 0.03], c: "#F4F6FB" });
+      }
+      return out;
+    }
     case "companysign": {
       // plinth, lawn strip and shrubs in front of the sign wall (the wall itself carries the lettering)
       const out: Part[] = [
@@ -897,11 +912,14 @@ export function propParts(kind: StructureKind, w: number, d: number, gaps?: Wall
       return out;
     }
     case "extinguisher":
-      return [
+    case "extinguisherGreen": {
+      const red = kind === "extinguisherGreen" ? "#1F9D55" : "#D9381E";
+      // wall-mounted: the bottle hangs from a bracket so its base sits 1 m above the floor
+      const parts: Part[] = [
         // red cylinder on a black base with a white label band
         { s: [0.3, 0.08, 0.3], p: [0, 0.04, 0], c: "#22262F" },
-        { shape: "cyl", s: [0.28, 0.62, 0.28], p: [0, 0.44, 0], c: "#D9381E" },
-        { shape: "sphere", s: [0.28, 0.2, 0.28], p: [0, 0.78, 0], c: "#D9381E" },
+        { shape: "cyl", s: [0.28, 0.62, 0.28], p: [0, 0.44, 0], c: red },
+        { shape: "sphere", s: [0.28, 0.2, 0.28], p: [0, 0.78, 0], c: red },
         { s: [0.29, 0.12, 0.29], p: [0, 0.42, 0], c: "#F4F6FB" },
         // neck and brass valve with squeeze lever
         { shape: "cyl", s: [0.09, 0.12, 0.09], p: [0, 0.9, 0], c: "#22262F" },
@@ -914,6 +932,12 @@ export function propParts(kind: StructureKind, w: number, d: number, gaps?: Wall
         { shape: "cyl", s: [0.035, 0.3, 0.035], p: [-0.16, 0.82, 0.05], c: "#22262F", r: [0.25, 0, -0.15] },
         { shape: "cone", s: [0.07, 0.18, 0.07], p: [-0.21, 0.63, 0.08], c: "#22262F", r: [0.5, 0, 0] },
       ];
+      return [
+        ...parts.map((q) => ({ ...q, p: [q.p[0], q.p[1] + 1, q.p[2]] as typeof q.p })),
+        // wall bracket plate behind the bottle
+        { s: [0.1, 0.5, 0.03], p: [0, 1.4, -0.16], c: "#22262F" },
+      ];
+    }
     case "fireCabinet": {
       // red extinguisher cabinet: open front shows the bottle, door swung out to the right
       const out: Part[] = [

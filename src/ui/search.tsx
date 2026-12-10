@@ -1,5 +1,9 @@
 import { ChevronRightIcon, LoaderCircleIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { STATE_LABEL } from "@/factory/board";
+import { isMachineKind, MACHINES, type MachineKind } from "@/factory/catalog";
+import { useErp } from "@/factory/erp";
+import { useFactory } from "@/factory/store";
 import { ITEMS } from "@/lib/data/content";
 import { SITES, SITE_ORDER } from "@/lib/data/sites";
 import { isEn, pick, tr } from "@/lib/i18n";
@@ -13,6 +17,35 @@ export function searchEntities(e) {
   if (!t) return [];
   let n: any = [];
   let r = (...e: any[]) => e.some((e) => e.toLowerCase().includes(t));
+  // factory machines first, so a code like MC-521 ranks above everything else; layout machines
+  // focus the camera on the machine, ERP-only ones (not placed yet) fly to the factory overview
+  let placed = new Set<string>();
+  for (let e of useFactory.getState().items) {
+    if (!isMachineKind(e.kind) || !e.name) continue;
+    placed.add(e.name.replace(/\s+/g, "").toUpperCase());
+    let label = MACHINES[e.kind as MachineKind]?.label;
+    r(e.name, label) &&
+      n.push({
+        sel: { kind: "machine", id: e.id },
+        title: e.name,
+        sub: `${label ?? ""}${e.line ? ` · ${tr("라인", "line", "ไลน์")} ${e.line}` : ""}`,
+        group: tr("설비", "Machine", "เครื่องจักร"),
+      });
+  }
+  for (let [key, s] of Object.entries(useErp.getState().status)) {
+    if (placed.has(key)) continue;
+    r(s.machineCode) &&
+      n.push({
+        sel: { kind: "machine", id: `erp:${key}` },
+        title: s.machineCode,
+        sub: `${STATE_LABEL[s.state]} · ${tr(
+          "ยังไม่อยู่ในผังโรงงาน",
+          "not on the layout yet",
+          "ยังไม่อยู่ในผังโรงงาน",
+        )}`,
+        group: tr("설비 ERP", "Machine ERP", "เครื่องจักร ERP"),
+      });
+  }
   for (let e of sim.vehicles)
     e.visible &&
       r(e.id, e.plate, e.driver, vehicleService(e), e.shipment.no) &&

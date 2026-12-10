@@ -47,6 +47,7 @@ import {
   useFactory,
   type Shift,
 } from "@/factory/store";
+import { codeKey, useErp } from "@/factory/erp";
 import { ProductionRows, RepairBlock, useProduction } from "@/factory/production";
 import { catalogThumbnails } from "@/factory/thumbnails";
 import { LANG, LANG_LABELS, LANGS, setLang, tr } from "@/lib/i18n";
@@ -194,6 +195,8 @@ export function FactoryHeader() {
   const shift = useFactory((s) => s.shift);
   const showRoof = useFactory((s) => s.showRoof);
   const view = useFactory((s) => s.view);
+  const lineFilter = useFactory((s) => s.lineFilter);
+  const codeFilter = useFactory((s) => s.codeFilter);
   const canUndo = useFactory((s) => s.past.length > 0);
   const canRedo = useFactory((s) => s.future.length > 0);
   const file = useRef<HTMLInputElement>(null);
@@ -285,6 +288,32 @@ export function FactoryHeader() {
         </span>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-2">
+        <input
+          value={codeFilter}
+          onChange={(e) => useFactory.getState().setCodeFilter(e.target.value)}
+          placeholder={tr("설비 번호 검색", "Filter machine no.", "กรองหมายเลขเครื่อง")}
+          maxLength={12}
+          className="h-8 w-[150px] rounded-full border border-line bg-white px-3 text-[12px] text-ink outline-none focus:border-brand"
+        />
+        <div
+          className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
+          role="group"
+          aria-label="Line"
+        >
+          {[0, 1, 2, 3, 4, 5, 6].map((l) => (
+            <button
+              key={l}
+              type="button"
+              aria-pressed={lineFilter === l}
+              onClick={() => useFactory.getState().setLineFilter(l)}
+              className={`flex h-7 items-center rounded-full px-2 text-[12px] font-semibold ${
+                lineFilter === l ? "bg-white text-brand shadow-sm" : "text-ink-2 hover:text-brand"
+              }`}
+            >
+              {l === 0 ? tr("전체", "All", "ทั้งหมด") : `L${l}`}
+            </button>
+          ))}
+        </div>
         <div
           className="flex h-8 items-center rounded-full bg-line-2 p-0.5"
           role="group"
@@ -654,6 +683,8 @@ function SelectedProduction({ id }: { id: string }) {
 
 function SelectedItem() {
   const item = useFactory((s) => s.items.find((i) => i.id === s.selectedId));
+  // the line the ERP has for the selected machine (0 when it has none)
+  const erpLine = useErp((e) => (item?.name ? (e.status[codeKey(item.name)]?.line ?? 0) : 0));
   if (!item)
     return (
       <p className="py-2 text-[12px] text-muted">
@@ -890,6 +921,17 @@ function SelectedItem() {
           onChange={(v) => s.patch(item.id, { line: Math.min(6, Math.max(1, Math.round(v) || 1)) })}
         />
       )}
+      {machine && (
+        <button
+          type="button"
+          disabled={!erpLine}
+          onClick={() => erpLine && s.patch(item.id, { line: erpLine })}
+          className="mb-1 h-7 w-full rounded-md bg-line-2 text-[11.5px] font-semibold text-ink-2 hover:bg-brand-soft hover:text-brand disabled:opacity-40"
+        >
+          {tr("ERP 라인으로 설정", "Set machine line from ERP", "ตั้ง Line เครื่องตาม ERP")}
+          {erpLine ? ` (L${erpLine})` : ""}
+        </button>
+      )}
       {machine && <SelectedProduction id={item.id} />}
       <div className="mt-2 flex gap-2">
         <button
@@ -936,7 +978,8 @@ export function Summary() {
   const staff = useFactory((s) => s.staff);
   const perWorker = useFactory((s) => s.machinesPerWorker);
   const counts = useMemo(() => countByKind(items), [items]);
-  const plan = useMemo(() => staffing(items, staff[shift], perWorker), [items, staff, shift, perWorker]);
+  const erpRows = useErp((s) => s.status);
+  const plan = useMemo(() => staffing(items, erpRows, perWorker), [items, erpRows, perWorker]);
   const diff = plan.total - TARGET_MACHINES;
   const s = useFactory.getState();
   return (
@@ -1038,5 +1081,76 @@ export function Summary() {
         )}
       </p>
     </aside>
+  );
+}
+
+/**
+ * ERP machine codes starting with MC- (inactive ones dimmed) that have no machine in the layout yet.
+ * Collapsed to a single chip until opened.
+ */
+export function MissingMachines() {
+  const master = useErp((e) => e.master);
+  const items = useFactory((s) => s.items);
+  const lineFilter = useFactory((s) => s.lineFilter);
+  const codeFilter = useFactory((s) => s.codeFilter);
+  const [open, setOpen] = useState(false);
+  const [hint, setHint] = useState("");
+  const missing = useMemo(() => {
+    const q = codeKey(codeFilter);
+    const placed = new Set(items.filter((i) => isMachineKind(i.kind) && i.name).map((i) => codeKey(i.name!)));
+    return master
+      // follows the header filters: the picked line and the typed machine number
+      .filter((m) => /^MC-/i.test(m.code) && !placed.has(codeKey(m.code)))
+      .filter((m) => (!lineFilter || m.line === lineFilter) && (!q || codeKey(m.code).includes(q)))
+      .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+  }, [master, items, lineFilter, codeFilter]);
+  if (!master.length) return null;
+  return (
+    <div className="pointer-events-auto absolute bottom-4 left-1/2 z-30 w-[300px] -translate-x-1/2 rounded-xl border border-line bg-white/95 text-[12px] shadow-lg backdrop-blur">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-9 w-full items-center justify-between px-3 font-semibold text-ink"
+      >
+        <span>
+          {tr("레이아웃에 없는 ERP 설비", "ERP machines not in the layout", "เครื่องใน ERP ที่ยังไม่มีในผัง")}
+          {lineFilter ? ` · L${lineFilter}` : ""}
+        </span>
+        <span className={`num rounded-full px-2 py-0.5 text-[11px] ${missing.length ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok"}`}>
+          {missing.length}
+        </span>
+      </button>
+      {open && hint && <p className="px-3 pb-1 text-[11.5px] font-semibold text-bad">{hint}</p>}
+      {open && (
+        <ul className="max-h-[240px] divide-y divide-line-2 overflow-y-auto border-t border-line-2 px-3">
+          {missing.map((m) => (
+            <li key={m.code} className={m.active ? "" : "opacity-50"}>
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = useFactory.getState().addMachineLike(m.code, m.line ?? undefined);
+                  setHint(
+                    ok
+                      ? ""
+                      : tr(
+                          "먼저 복사할 설비 블록을 선택하세요",
+                          "Select a machine block to copy first",
+                          "เลือกบล็อกเครื่องที่จะคัดลอกก่อน",
+                        ),
+                  );
+                }}
+                title={tr("선택한 설비를 복사해 추가", "Add a copy of the selected machine", "เพิ่มโดยคัดลอกจากเครื่องที่เลือก")}
+                className="flex w-full items-center gap-2 py-1.5 text-left hover:bg-line-2"
+              >
+              <span className="num w-[62px] shrink-0 font-bold text-ink">{m.code}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-2">{m.name}</span>
+              <span className="num shrink-0 text-muted">{m.line ? `L${m.line}` : "-"}</span>
+              </button>
+            </li>
+          ))}
+          {missing.length === 0 && <li className="py-2 text-muted">{tr("모두 배치됨", "All placed", "วางครบแล้ว")}</li>}
+        </ul>
+      )}
+    </div>
   );
 }

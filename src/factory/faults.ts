@@ -69,6 +69,13 @@ export const DOWNTIME_SCALE = 20;
 const MAX_OPEN = 8;
 const LOG_LIMIT = 40;
 
+/**
+ * While the ERP feed is live the simulation stands down: no breakdowns are invented, so every
+ * ticket and every announcement comes from the ERP alone. Manual reports from a machine card
+ * still work. erp.ts flips this as its polls succeed and fail.
+ */
+export const simGate = { paused: false };
+
 type FaultState = {
   /** Open tickets by machine id. */
   open: Record<string, RepairTicket>;
@@ -79,9 +86,6 @@ type FaultState = {
   /** How many times each machine has broken down since the page opened. */
   count: Record<string, number>;
   seq: number;
-  /** Random breakdowns on or off. Tickets already open keep progressing either way. */
-  random: boolean;
-  setRandom: (on: boolean) => void;
   /** Voice announcements (browser speech, offline) for new breakdowns and unaccepted tickets. */
   sound: boolean;
   setSound: (on: boolean) => void;
@@ -102,8 +106,6 @@ export const useFaults = create<FaultState>((set, get) => ({
   downSec: {},
   count: {},
   seq: 0,
-  random: true,
-  setRandom: (random) => set({ random }),
   sound: true,
   setSound: (sound) => set({ sound }),
   report: (machineId, manual = false) => {
@@ -220,14 +222,6 @@ export const useFaults = create<FaultState>((set, get) => ({
     if (resting) return;
     // Voice reminders for tickets nobody has accepted yet (every minute, while reported).
     remindUnaccepted(get().open, now, get().sound);
-
-    // A new breakdown now and then, only on machines that are actually running.
-    if (!get().random || Object.keys(get().open).length >= MAX_OPEN || Math.random() > 0.2) return;
-    const f = useFactory.getState();
-    const running = [...staffing(f.items, f.staff[f.shift], f.machinesPerWorker).runningIds].filter(
-      (id) => !get().open[id],
-    );
-    if (running.length) get().report(pick(running));
   },
 }));
 

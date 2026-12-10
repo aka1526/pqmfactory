@@ -4610,7 +4610,10 @@ export const sim = new (class {
       e.state === "active" &&
         this.elapsed > e.until &&
         ((e.state = "cleared"), (e.decision += tr(" · 해제됨", " · cleared", " · คลี่คลายแล้ว")), (t = true));
-    if ((t && this.recomputeLinks(), (this.incidentTimer -= e), this.incidentTimer <= 0)) {
+    if (t) this.recomputeLinks();
+    // the canned incident feed was mock data: incidents now only come from controller input
+    return;
+    if ((this.incidentTimer -= e), this.incidentTimer <= 0) {
       this.incidentTimer = 150 + rngWorld() * 110;
       let e = new Set(this.incidents.slice(0, 5).map((e) => e.text));
       let t = INCIDENT_FEED.filter((t) => !e.has(t.text));
