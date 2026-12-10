@@ -14,3 +14,6 @@ next-env.d.ts
 
 # runtime data (SQLite layout storage)
 data/
+
+# pm2 logs
+logs/
