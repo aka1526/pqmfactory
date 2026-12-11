@@ -57,6 +57,8 @@ export async function GET() {
       next.empName = p ? (text(r.empName) ?? text(p.empName) ?? next.operator) : "-";
       next.empCode = p ? (text(r.empCode) ?? text(p.empCode) ?? "-") : "-";
       next.cycleTime = p ? (positive(p.cycleTime) ?? positive(r.cycleTime) ?? 0) : 0;
+      next.stdCycleTime = p ? (positive(p.stdCycleTime) ?? positive(r.stdCycleTime) ?? 0) : 0;
+      next.stdOps = p ? (p.stdOps?.length ? p.stdOps : (r.stdOps ?? [])) : [];
     }
     if (o || output) {
       next.ok = o?.ok ?? 0;
@@ -87,6 +89,8 @@ export async function GET() {
       ng: o?.ng ?? 0,
       diff: o?.diff ?? ok - (p?.plan ?? 0),
       cycleTime: p?.cycleTime ?? 0,
+      stdCycleTime: positive(p?.stdCycleTime) ?? 0,
+      stdOps: p?.stdOps ?? [],
       line: null,
       shift: plan?.shift ?? "day",
     });

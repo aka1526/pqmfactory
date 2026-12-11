@@ -14,6 +14,9 @@ import { useFactory } from "@/factory/store";
  */
 export type ErpMachineState = "running" | "idle" | "down" | "repair";
 
+/** One routing operation (jrt_sch_mst) run on a machine: operation number, work center, s/pc. */
+export type StdOp = { oper: number; wc: string; seconds: number };
+
 export type ErpStatus = {
   machineCode: string;
   state: ErpMachineState;
@@ -22,6 +25,10 @@ export type ErpStatus = {
   empName?: string;
   /** Operator's employee code (employee_mst.emp_num); older ERP builds do not send it. */
   empCode?: string;
+  /** Standard seconds per piece from the job routing: the sum of this machine's operations. */
+  stdCycleTime?: number;
+  /** The routing operations this machine runs today, with their standard seconds per piece. */
+  stdOps?: StdOp[];
   jobName: string;
   itemCode: string;
   plan: number;

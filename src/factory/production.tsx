@@ -2,7 +2,7 @@ import { XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { isMachineKind, MACHINES, type MachineKind } from "@/factory/catalog";
 import { ErpName } from "@/factory/board";
-import { codeKey, erpTicketAsTicket, useErp } from "@/factory/erp";
+import { codeKey, erpTicketAsTicket, useErp, type StdOp } from "@/factory/erp";
 import { clockTime, useFaults, type RepairTicket } from "@/factory/faults";
 import { isMcMachine, plantName, plantOfLine, staffing, useFactory, type FactoryItem, type Shift } from "@/factory/store";
 import { tr } from "@/lib/i18n";
@@ -28,8 +28,12 @@ export type Production = {
   ng: number;
   /** OK minus the plan to this point of the shift: negative means behind schedule. */
   diff: number;
-  /** Seconds per piece. */
+  /** Actual seconds per piece today (hours worked / pieces posted); 0 until output is posted. */
   cycleTime: number;
+  /** Standard seconds per piece from the job routing (sum of this machine's operations); 0 if unknown. */
+  stdCycleTime: number;
+  /** The routing operations behind stdCycleTime. */
+  stdOps: StdOp[];
   /** Production line, when the machine has been assigned one. */
   line?: number;
   running: boolean;
@@ -204,6 +208,8 @@ export function productionOf(
     ng,
     diff: ok - Math.round(planToNow),
     cycleTime,
+    stdCycleTime: cycleTime,
+    stdOps: [],
     line: item.line,
     running,
     state: ticket
@@ -244,6 +250,8 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
       ng: 0,
       diff: 0,
       cycleTime: 0,
+      stdCycleTime: 0,
+      stdOps: [],
       line: item.line ?? row?.line,
       running: false,
       state: erp.tickets[key] && !copy ? "down" : "off",
@@ -264,6 +272,8 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
     ng: Math.max(0, row.ng),
     diff: row.diff,
     cycleTime: row.cycleTime,
+    stdCycleTime: row.stdCycleTime ?? 0,
+    stdOps: row.stdOps ?? [],
     // the line set on the layout machine wins (editable in the editor); the ERP's line is the fallback
     line: item.line ?? row.line ?? undefined,
     running: row.state === "running",
@@ -276,6 +286,8 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
 }
 
 const num = (n: number) => n.toLocaleString("en-US");
+/** Seconds per piece as "59 s/pc", or "-" when there is no value. */
+const perPiece = (s: number) => (s > 0 ? `${num(s)} ${tr("초/개", "s/pc", "วินาที/ชิ้น")}` : "-");
 
 function Row({ label, children, strong }: { label: string; children: React.ReactNode; strong?: boolean }) {
   return (
@@ -387,9 +399,15 @@ export function ProductionRows({ data }: { data: Production }) {
           {num(data.diff)}
         </span>
       </Row>
-      <Row label="Cycle Time">
-        {data.cycleTime > 0 ? `${data.cycleTime} ${tr("초/개", "s/pc", "วินาที/ชิ้น")}` : "-"}
-      </Row>
+      <Row label={tr("표준 C/T", "Cycle Time (STD)", "Cycle Time (มาตรฐาน)")}>{perPiece(data.stdCycleTime)}</Row>
+      {data.stdOps.length > 0 && (
+        <Row label={tr("공정", "Routing", "Op / WC")}>
+          <span className="text-[11.5px] text-ink-2">
+            {data.stdOps.map((o) => `op${o.oper} ${o.wc} ${o.seconds}s`).join(" + ")}
+          </span>
+        </Row>
+      )}
+      <Row label={tr("실적 C/T", "Cycle Time (actual)", "Cycle Time (จริง)")}>{perPiece(data.cycleTime)}</Row>
     </div>
   );
 }

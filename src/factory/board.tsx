@@ -298,7 +298,7 @@ export function ProductionBoard() {
                   {data.diff > 0 ? "+" : ""}
                   {num(data.diff)}
                 </span>
-                <span className="w-[44px] shrink-0 text-right text-muted">{data.cycleTime > 0 ? `${data.cycleTime}s` : "-"}</span>
+                <span className="w-[44px] shrink-0 text-right text-muted">{(data.stdCycleTime || data.cycleTime) > 0 ? `${data.stdCycleTime || data.cycleTime}s` : "-"}</span>
               </button>
             ))}
           </div>
