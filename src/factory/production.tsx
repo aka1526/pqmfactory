@@ -366,13 +366,6 @@ export function RepairBlock({ id, data }: { id: string; data: Production }) {
           </div>
         </div>
       )}
-        <p className="num mt-2 text-right text-[11px] text-muted">
-          {tr(
-            "ข้อมูลจากระบบแจ้งซ่อม (ERP) — อ่านอย่างเดียว",
-            "Live from the ERP repair system — read-only",
-            "ข้อมูลจากระบบแจ้งซ่อม (ERP) — อ่านอย่างเดียว",
-          )}
-        </p>
     </div>
   );
 }
