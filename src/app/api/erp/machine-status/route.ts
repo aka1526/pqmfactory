@@ -4,6 +4,9 @@ import { erpGet } from "@/lib/erp";
 export const dynamic = "force-dynamic";
 
 const key = (code: unknown) => String(code ?? "").replace(/\s+/g, "").toUpperCase();
+/** A real text value, or null for missing, empty and the ERP's "-" placeholder. */
+const text = (v: unknown) => (typeof v === "string" && v.trim() && v.trim() !== "-" ? v.trim() : null);
+const positive = (v: unknown) => (typeof v === "number" && v > 0 ? v : null);
 
 async function json(path: string) {
   try {
@@ -18,7 +21,9 @@ async function json(path: string) {
  * Proxy: ERP GET /api/machine-status (live state per machine), with today's figures filled in from
  * /api/production/plan and /api/production/output. The ERP's own status rows carry placeholder
  * production numbers (OK always 0, NG not per day), so the daily plan and output are the source
- * of truth for plan, OK, NG, diff, job, item, operator and cycle time.
+ * of truth for plan, OK, NG, diff and item code. The plan's jobName is only the item code and its
+ * operator and cycle time are fixed placeholders, so the item name, operator name and cycle time
+ * come from the status row whenever it has them.
  */
 export async function GET() {
   const [status, plan, output] = await Promise.all([
@@ -41,10 +46,17 @@ export async function GET() {
     const next = { ...r };
     if (p || plan) {
       next.plan = p?.plan ?? 0;
-      next.jobName = p?.jobName ?? "-";
-      next.itemCode = p?.itemCode ?? "-";
-      next.operator = p?.operator ?? "-";
-      next.cycleTime = p?.cycleTime ?? 0;
+      next.itemCode = text(p?.itemCode) ?? "-";
+      // the plan's jobName is often just the item code again; the status row has the real item
+      // name, so use it whenever it describes the same item
+      const planName = text(p?.jobName);
+      const statusName = text(r.itemCode) === next.itemCode ? text(r.jobName) : null;
+      next.jobName = p ? ((planName !== next.itemCode ? planName : null) ?? statusName ?? planName ?? "-") : "-";
+      // the ERP's "operator" is the employee's name (employee_mst.name); the plan always sends "-"
+      next.operator = p ? (text(r.operator) ?? text(p.operator) ?? "-") : "-";
+      next.empName = p ? (text(r.empName) ?? text(p.empName) ?? next.operator) : "-";
+      next.empCode = p ? (text(r.empCode) ?? text(p.empCode) ?? "-") : "-";
+      next.cycleTime = p ? (positive(p.cycleTime) ?? positive(r.cycleTime) ?? 0) : 0;
     }
     if (o || output) {
       next.ok = o?.ok ?? 0;
@@ -65,8 +77,10 @@ export async function GET() {
     merged.push({
       machineCode: (p ?? o).machineCode,
       state: (p?.plan ?? 0) > 0 ? "running" : "idle",
-      operator: p?.operator ?? "-",
-      jobName: p?.jobName ?? "-",
+      operator: text(p?.operator) ?? "-",
+      empName: text(p?.empName) ?? text(p?.operator) ?? "-",
+      empCode: text(p?.empCode) ?? "-",
+      jobName: text(p?.jobName) ?? "-",
       itemCode: p?.itemCode ?? "-",
       plan: p?.plan ?? 0,
       ok,

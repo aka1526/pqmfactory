@@ -18,7 +18,10 @@ import { isPlantBreak } from "@/lib/worktime";
 export type Production = {
   machineCode: string;
   jobName: string;
+  /** Employee code of the operator on the machine, "-" when nobody is assigned. */
   operator: string;
+  /** Employee name of that operator, "-" when the ERP does not send it. */
+  empName: string;
   itemCode: string;
   plan: number;
   ok: number;
@@ -194,6 +197,7 @@ export function productionOf(
     operator: staffed
       ? OPERATORS[Math.floor(hash(item.id, shift === "day" ? 5 : 6) * OPERATORS.length)]
       : "-",
+    empName: "-",
     itemCode: `PQ-${prefix}-${String(10000 + Math.floor(hash(item.id, 7) * 89999))}`,
     plan,
     ok,
@@ -233,6 +237,7 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
       machineCode: sim.machineCode,
       jobName: "-",
       operator: "-",
+      empName: "-",
       itemCode: "-",
       plan: 0,
       ok: 0,
@@ -250,7 +255,8 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
   return {
     machineCode: sim.machineCode,
     jobName: row.jobName,
-    operator: row.operator,
+    operator: row.empCode || "-",
+    empName: row.empName || row.operator || "-",
     itemCode: row.itemCode,
     // a negative figure from the ERP is invalid; the ERP's own report shows it as zero
     plan: Math.max(0, row.plan),
@@ -363,7 +369,8 @@ export function ProductionRows({ data }: { data: Production }) {
         {data.machineCode}
       </Row>
       <Row label={tr("품명", "Item name", "ชื่อชิ้นงาน")}>{data.jobName}</Row>
-      <Row label={tr("작업자", "Operator", "ชื่อพนักงาน")}>{data.operator}</Row>
+      <Row label={tr("작업자 사번", "Operator", "รหัสพนักงาน")}>{data.operator}</Row>
+      <Row label={tr("작업자 이름", "Emp name", "ชื่อพนักงาน")}>{data.empName}</Row>
       <Row label={tr("품목 코드", "Item code", "รหัส Item")}>
         <span className="text-brand">{data.itemCode}</span>
       </Row>
@@ -381,7 +388,7 @@ export function ProductionRows({ data }: { data: Production }) {
         </span>
       </Row>
       <Row label="Cycle Time">
-        {data.cycleTime} {tr("초/개", "s/pc", "วินาที/ชิ้น")}
+        {data.cycleTime > 0 ? `${data.cycleTime} ${tr("초/개", "s/pc", "วินาที/ชิ้น")}` : "-"}
       </Row>
     </div>
   );

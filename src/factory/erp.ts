@@ -18,6 +18,10 @@ export type ErpStatus = {
   machineCode: string;
   state: ErpMachineState;
   operator: string;
+  /** Operator's employee name; when missing, the ERP's `operator` (also the name) is used. */
+  empName?: string;
+  /** Operator's employee code (employee_mst.emp_num); older ERP builds do not send it. */
+  empCode?: string;
   jobName: string;
   itemCode: string;
   plan: number;
