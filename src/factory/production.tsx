@@ -18,8 +18,10 @@ import { isPlantBreak } from "@/lib/worktime";
 export type Production = {
   machineCode: string;
   jobName: string;
-  /** Employee code of the operator on the machine, "-" when nobody is assigned. */
+  /** Operation name the machine runs (ERP "Oper Name", e.g. "Line2-SERRATION-RACKING"), "-" if unknown. */
   operator: string;
+  /** Employee code of the person on the machine, "-" when nobody is assigned. */
+  empCode: string;
   /** Employee name of that operator, "-" when the ERP does not send it. */
   empName: string;
   itemCode: string;
@@ -201,6 +203,7 @@ export function productionOf(
     operator: staffed
       ? OPERATORS[Math.floor(hash(item.id, shift === "day" ? 5 : 6) * OPERATORS.length)]
       : "-",
+    empCode: "-",
     empName: "-",
     itemCode: `PQ-${prefix}-${String(10000 + Math.floor(hash(item.id, 7) * 89999))}`,
     plan,
@@ -243,6 +246,7 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
       machineCode: sim.machineCode,
       jobName: "-",
       operator: "-",
+      empCode: "-",
       empName: "-",
       itemCode: "-",
       plan: 0,
@@ -263,7 +267,8 @@ export function erpProductionOf(item: FactoryItem, sim: Production): Production 
   return {
     machineCode: sim.machineCode,
     jobName: row.jobName,
-    operator: row.empCode || "-",
+    operator: row.operName || "-",
+    empCode: row.empCode || "-",
     empName: row.empName || row.operator || "-",
     itemCode: row.itemCode,
     // a negative figure from the ERP is invalid; the ERP's own report shows it as zero
@@ -381,7 +386,8 @@ export function ProductionRows({ data }: { data: Production }) {
         {data.machineCode}
       </Row>
       <Row label={tr("품명", "Item name", "ชื่อชิ้นงาน")}>{data.jobName}</Row>
-      <Row label={tr("작업자 사번", "Operator", "รหัสพนักงาน")}>{data.operator}</Row>
+      <Row label={tr("공정명", "Operator", "Operator")}>{data.operator}</Row>
+      <Row label={tr("작업자 사번", "Emp ID", "รหัสพนักงาน")}>{data.empCode}</Row>
       <Row label={tr("작업자 이름", "Emp name", "ชื่อพนักงาน")}>{data.empName}</Row>
       <Row label={tr("품목 코드", "Item code", "รหัส Item")}>
         <span className="text-brand">{data.itemCode}</span>
